@@ -631,15 +631,16 @@ Startup-item toggling stays out: it is reversible, but system items start admini
 
 ---
 
-## Open questions for the project owner
+## Decisions (2026-11-28)
 
-1. **Dependencies:** accept about 43 new crates (tokio and friends) for rmcp, possibly behind a default-on `mcp` Cargo feature? Or require a hand-rolled server that supports only `2025-11-25` without elicitation, so T2 always goes to the GUI?
-2. **T1 default:** must even regenerable junk need a human confirmation by default (strict reading of "nothing is removed without a confirmation"), with the Settings switch as the opt-in? Or should the client's own tool approval count? Also: an agent that can write files could flip the switch in `settings.json`. Is that acceptable, or should the switch live in the eframe store only, mirrored one way?
-3. **Privacy default:** `names` (useful) or `minimal` (private)? Is the README's "It stays on your computer" claim to be reworded once MCP exists?
-4. **Scope of folders:** should an agent ever be able to point duplicate or large-file scans at a folder, if the person allows it in settings?
-5. **Windows packaging:** is an installer, or at least a stable unversioned exe name, planned? Without one, client configs break on every update.
-6. **FDA:** is the macOS blind spot acceptable for v1, or is the LaunchServices broker a must?
-7. **Release gating:** should MCP cleaning (Phase 2) ship only after an outside security review, given the project's private security-report process (CONTRIBUTING.md)?
+1. **Dependencies:** rmcp behind the default-on `mcp` Cargo feature (shipped in Phase 1).
+2. **T1 gate:** MCP cleaning is off until the person turns it on in Claybroom's Settings; no MCP tool can turn it on. Once on, regenerable junk cleans without a per-call confirmation; personal files always go to the Trash. (An agent that can already write files could edit `settings.json`, but such an agent could delete files directly anyway.)
+3. **Privacy default:** `names`.
+4. **Scan folders:** an agent may name folders inside the home folder only; anything outside home is refused.
+5. **Before Phase 2 ships**, all three are required:
+   - an outside security review of the cleaning tools;
+   - on macOS, MCP scans run through the Claybroom app so they use its Full Disk Access (the LaunchServices broker in section 7);
+   - a stable, unversioned `claybroom.exe` in Windows releases.
 
 ## Side findings (independent of MCP)
 
