@@ -911,24 +911,75 @@ pub fn open_full_disk_access_settings() {
         .status();
 }
 
-/// Leave out items whose browser is running; returns what can be cleaned and who to close.
+/// Leave out items whose browser is running, and App caches folders of apps that are open (an
+/// app can misbehave when its cache vanishes under it); returns what can be cleaned and who to close.
 pub fn without_running(cats: &[Category]) -> (Vec<Category>, Vec<String>) {
     let running = running_processes();
-    let open = |i: &Item| i.procs.iter().any(|n| running.iter().any(|r| r == n));
+    let apps = running_apps();
+    let owner = |c: &Category, i: &Item| -> Option<String> {
+        if i.procs.iter().any(|n| running.iter().any(|r| r == n)) {
+            return Some(i.app.unwrap_or("a browser").to_string());
+        }
+        (c.title == "App caches").then(|| cache_owner(&i.path, &apps)).flatten()
+    };
     let mut skipped: Vec<String> = vec![];
     let mut ok = vec![];
     for c in cats {
-        let mut c = c.clone();
-        for i in c.items.iter().filter(|i| i.selected && open(i)) {
-            let name = i.app.unwrap_or("a browser").to_string();
-            if !skipped.contains(&name) {
-                skipped.push(name);
+        let mut keep = c.clone();
+        keep.items.clear();
+        for i in &c.items {
+            match owner(c, i) {
+                Some(name) => {
+                    if i.selected && !skipped.contains(&name) {
+                        skipped.push(name);
+                    }
+                }
+                None => keep.items.push(i.clone()),
             }
         }
-        c.items.retain(|i| !open(i));
-        ok.push(c);
+        ok.push(keep);
     }
     (ok, skipped)
+}
+
+/// Running apps as (lowercased bundle id, name). Without bundle ids (Windows, Linux) the
+/// process names stand in for both.
+fn running_apps() -> Vec<(String, String)> {
+    #[cfg(target_os = "macos")]
+    {
+        let apps = objc2_app_kit::NSWorkspace::sharedWorkspace().runningApplications();
+        apps.iter()
+            .filter_map(|a| {
+                let id = a.bundleIdentifier()?.to_string().to_lowercase();
+                let name = a.localizedName().map(|n| n.to_string()).unwrap_or_default();
+                Some((id, name))
+            })
+            .collect()
+    }
+    #[cfg(not(target_os = "macos"))]
+    running_processes().into_iter().map(|p| (p.clone(), p)).collect()
+}
+
+/// The open app a cache folder belongs to: named by its bundle id (`com.google.Chrome`), by the
+/// id's last part or the app's name (`Firefox`), as its vendor folder holding the app's folder
+/// (`Google/Chrome`), or inside its container (`Containers/<bundle id>/…`).
+/// ponytail: name matching; a cache whose folder names none of these is still cleaned.
+pub(crate) fn cache_owner(path: &Path, apps: &[(String, String)]) -> Option<String> {
+    let lower = |s: &std::ffi::OsStr| s.to_string_lossy().to_lowercase();
+    let name = lower(path.file_name()?);
+    let parts: Vec<String> = path.components().map(|c| lower(c.as_os_str())).collect();
+    let kids: Vec<String> = children(path).iter().filter_map(|k| k.file_name().map(lower)).collect();
+    apps.iter()
+        .find(|(id, app)| {
+            let seg: Vec<&str> = id.split('.').collect();
+            let last = seg.last().copied().unwrap_or_default();
+            name == *id
+                || (!last.is_empty() && name == last)
+                || (!app.is_empty() && name == app.to_lowercase())
+                || (seg.len() >= 2 && name == seg[seg.len() - 2] && kids.iter().any(|k| k == last))
+                || (!id.is_empty() && parts.iter().any(|p| p == id))
+        })
+        .map(|(id, app)| if app.is_empty() { id.clone() } else { app.clone() })
 }
 
 /// Names of running processes, lowercased and without ".exe".
@@ -1404,6 +1455,41 @@ pub fn clean_duplicates(groups: &[DupGroup], to_trash: bool, p: &Progress) -> Cl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caches_of_open_apps_are_found() {
+        let root = std::env::temp_dir().join(format!("claybroom-owner-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for d in ["Google/Chrome", "com.google.Chrome", "Firefox", "com.example.Other", "Containers/com.tinyapp.mac/Data/Library/Caches/x"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+        }
+        let apps = vec![("com.google.chrome".to_string(), "Google Chrome".to_string()), ("org.mozilla.firefox".to_string(), "Firefox".to_string()), ("com.tinyapp.mac".to_string(), "Tiny".to_string())];
+        let who = |d: &str| cache_owner(&root.join(d), &apps);
+        assert_eq!(who("Google").as_deref(), Some("Google Chrome"), "vendor folder holding the app's folder");
+        assert_eq!(who("com.google.Chrome").as_deref(), Some("Google Chrome"), "bundle id");
+        assert_eq!(who("Firefox").as_deref(), Some("Firefox"), "app name");
+        assert_eq!(who("Containers/com.tinyapp.mac/Data/Library/Caches/x").as_deref(), Some("Tiny"), "inside the app's container");
+        assert_eq!(who("com.example.Other"), None);
+        let cat = |items| Category { title: "App caches".into(), tip: "", items, to_trash: false, open: false, browser: false };
+        let _ = fs::remove_dir_all(&root);
+        // A cache of no open app passes untouched through without_running.
+        let item = Item { path: root.join("com.claybroom.nobody-runs-this"), selected: true, ..Default::default() };
+        let (ok, skipped) = without_running(&[cat(vec![item])]);
+        assert_eq!(ok[0].items.len(), 1);
+        assert!(skipped.is_empty());
+    }
+
+    /// Which App caches folders on this computer belong to open apps (read-only).
+    /// `cargo test open_apps_caches -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn open_apps_caches_on_this_computer() {
+        let s = Settings { scan_system: false, scan_external: false, scan_downloads: false, scan_large_files: false, ..Default::default() };
+        let cats: Vec<Category> = scan_clutter(&s, &Progress::default()).into_iter().filter(|c| c.title == "App caches").collect();
+        let before = cats[0].items.len();
+        let (ok, skipped) = without_running(&cats);
+        println!("{} of {before} cache folders held back; close to clean: {skipped:?}", before - ok[0].items.len());
+    }
 
     #[test]
     fn keep_dir_cleans_contents_but_keeps_folder_and_excludes() {

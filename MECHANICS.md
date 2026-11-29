@@ -14,6 +14,10 @@ that haven't been checked on that operating system yet.
   `/usr /bin /sbin /etc /boot /lib` on Linux (estimated).
 * Symbolic links are never followed; unreadable files are skipped and counted.
 * Saved passwords and autofill are never ticked for you and never part of scheduled cleaning.
+* Caches of open apps are left alone, and Claybroom says which apps to close: an App caches folder
+  named by a running app's bundle id, the id's last part or the app's name, its vendor folder
+  holding the app's folder (`Google/Chrome`), or anything inside its container. Elsewhere (estimated)
+  process names stand in for bundle ids.
 
 ## Clutter categories
 

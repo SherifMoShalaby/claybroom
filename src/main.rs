@@ -1395,10 +1395,12 @@ impl Sweep {
                 }));
             }
             Some(Confirm::Clutter) => {
-                let cats = self.clutter.clone().unwrap_or_default();
+                let (cats, skipped) = clean::without_running(self.clutter.as_deref().unwrap_or_default());
                 self.clean_job = Some(spawn(ctx, move || {
                     let _lock = clean::CleanLock::wait(&p);
-                    Done::Clutter(clean::clean_categories(&cats, &p))
+                    let mut r = clean::clean_categories(&cats, &p);
+                    r.skipped = skipped;
+                    Done::Clutter(r)
                 }));
             }
             Some(Confirm::Browsers) => {
