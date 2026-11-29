@@ -260,7 +260,8 @@ enum Done {
     Duplicates(CleanReport),
     Apps(usize, Vec<String>),
     Photos(CleanReport),
-    Super { junk: CleanReport, dups: CleanReport, photos: CleanReport, apps: usize, stopped: usize, errs: Vec<String> },
+    /// `apps`: (uninstalled, their bytes); `trashed`: something was moved to the Trash.
+    Super { junk: CleanReport, dups: CleanReport, photos: CleanReport, apps: (usize, u64), stopped: usize, trashed: bool, errs: Vec<String> },
     /// System items removed by an administrator, or why not.
     Admin(CleanReport),
 }
@@ -635,24 +636,9 @@ impl Sweep {
                     lines.extend(errs.iter().take(3).cloned());
                     self.done = Some(DoneScreen { page, title: "Uninstall finished".into(), lines, admin: vec![] });
                 }
-                Done::Super { junk, dups, photos, apps, stopped, errs } => {
-                    let all = CleanReport {
-                        freed: junk.freed + dups.freed + photos.freed,
-                        failed: junk.failed + dups.failed + photos.failed,
-                        skipped: junk.skipped.clone(),
-                        notes: junk.notes.clone(),
-                        needs_admin: junk.needs_admin.clone(),
-                        ..Default::default()
-                    };
-                    let mut lines = finished(&all);
-                    if *apps > 0 {
-                        lines.insert(1, format!("{apps} app(s) uninstalled."));
-                    }
-                    if *stopped > 0 {
-                        lines.insert(1, format!("{stopped} startup item(s) turned off."));
-                    }
-                    lines.extend(errs.iter().take(3).cloned());
-                    self.done = Some(DoneScreen { page, title: "All clean!".into(), lines, admin: all.needs_admin.clone() });
+                Done::Super { junk, dups, photos, apps, stopped, trashed, errs } => {
+                    let (title, lines, admin) = super_clean::done_text(junk, dups, photos, *apps, *stopped, *trashed, errs);
+                    self.done = Some(DoneScreen { page, title, lines, admin });
                 }
             }
             // Any other clean changes what Super Clean found: it scans again next time.
@@ -708,8 +694,8 @@ impl Sweep {
                             self.saved.log.push(Entry { at: now_secs(), key: key.into(), bytes: r.freed, items: r.removed as u64 });
                         }
                     }
-                    if apps > 0 {
-                        self.saved.log.push(Entry { at: now_secs(), key: "Apps".into(), bytes: 0, items: apps as u64 });
+                    if apps.0 > 0 {
+                        self.saved.log.push(Entry { at: now_secs(), key: "Apps".into(), bytes: apps.1, items: apps.0 as u64 });
                     }
                     // Every screen scans again next time.
                     (self.quick, self.dups, self.photos, self.apps, self.startup) = (None, None, None, None, None);
@@ -1343,17 +1329,8 @@ impl Sweep {
             Confirm::ResetStats => ("Reset statistics?", "Everything the Statistics page counts will be forgotten. Nothing on your disk changes.".to_string(), "RESET"),
             Confirm::Apps => ("Uninstall the selected apps?", "They are removed together with the files they left behind.".to_string(), "UNINSTALL"),
             Confirm::Super => {
-                let s = &self.saved.settings;
-                let dest = |t: bool| if t { "go to the Trash" } else { "are deleted for good" };
-                (
-                    "Clean everything you selected?",
-                    format!(
-                        "Junk is deleted for good; Downloads and large files go to the Trash. Duplicates {} and photos {}. Ticked apps are uninstalled with their leftovers, and ticked startup items are turned off (you can turn them on again). Open browsers are skipped.",
-                        dest(s.dup_to_trash),
-                        dest(s.photos_to_trash)
-                    ),
-                    "CLEAN",
-                )
+                let (body, verb) = super_clean::confirm_text(&self.super_selection());
+                ("Clean everything you selected?", body, verb)
             }
             Confirm::RemoveStartup(i) => {
                 let name = self.startup.as_ref().and_then(|l| l.get(*i)).map(|x| x.name.clone()).unwrap_or_default();
@@ -1452,6 +1429,8 @@ impl Sweep {
                 let photo_res = self.photos.clone();
                 let sel: Vec<apps::App> = self.apps.iter().flatten().filter(|a| a.selected).cloned().collect();
                 let stop: Vec<apps::StartItem> = self.startup.iter().flatten().filter(|i| i.on && crate::super_clean::can_stop(i) && self.super_stop.contains(&i.location)).cloned().collect();
+                let sel_now = self.super_selection();
+                let trashed = sel_now.to_trash.0 > 0 || (sel_now.dup_to_trash && sel_now.dups.0 > 0) || (sel_now.photos_to_trash && sel_now.photos.0 > sel_now.photos_in_library);
                 self.clean_job = Some(spawn(ctx, move || {
                     let _lock = clean::CleanLock::wait(&p);
                     let mut junk = clean::clean_categories_with(&cats, &p, &opts);
@@ -1459,11 +1438,11 @@ impl Sweep {
                     let dups = clean::clean_duplicates(&groups, s.dup_to_trash, &p);
                     let photos = photo_res.map(|r| photos::clean(&r, s.photos_to_trash, &p)).unwrap_or_default();
                     let mut errs = Vec::new();
-                    let mut ok = 0;
+                    let mut ok = (0, 0);
                     for a in &sel {
                         clean::say(&p, format!("Uninstalling {}", a.name));
                         match apps::uninstall(a) {
-                            Ok(()) => ok += 1,
+                            Ok(()) => ok = (ok.0 + 1, ok.1 + a.total()),
                             Err(e) => errs.push(format!("{}: {e}", a.name)),
                         }
                     }
@@ -1474,7 +1453,7 @@ impl Sweep {
                             Err(e) => errs.push(format!("{}: {e}", it.name)),
                         }
                     }
-                    Done::Super { junk, dups, photos, apps: ok, stopped, errs }
+                    Done::Super { junk, dups, photos, apps: ok, stopped, trashed, errs }
                 }));
             }
             Some(Confirm::Apps) => {

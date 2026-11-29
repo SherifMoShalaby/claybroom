@@ -200,7 +200,118 @@ fn more(ui: &mut egui::Ui, n: usize) {
     }
 }
 
+/// What a Super Clean is about to do, counted from the ticks (count, bytes per outcome).
+#[derive(Default, Debug)]
+pub struct Selection {
+    pub junk: (usize, u64),
+    pub to_trash: (usize, u64),
+    pub dups: (usize, u64),
+    pub dup_to_trash: bool,
+    /// Duplicate groups with every copy ticked.
+    pub dup_all_copies: usize,
+    pub photos: (usize, u64),
+    pub photos_to_trash: bool,
+    /// Ticked photos that live in the Photos library (they go to an album instead).
+    pub photos_in_library: usize,
+    pub apps: Vec<String>,
+    pub startup: Vec<String>,
+}
+
+/// The confirmation's text and button: one line per outcome that applies, with its count.
+pub fn confirm_text(s: &Selection) -> (String, &'static str) {
+    let n = |(c, b): (usize, u64)| format!("{c} item(s), {}", fmt_size(b));
+    let gone = |trash: bool| if trash { "moved to the Trash" } else { "deleted for good" };
+    let names = |v: &[String]| {
+        let shown: Vec<&str> = v.iter().take(5).map(String::as_str).collect();
+        if v.len() > 5 { format!("{} and {} more", shown.join(", "), v.len() - 5) } else { shown.join(", ") }
+    };
+    let mut lines = vec![];
+    if s.junk.0 > 0 {
+        lines.push(format!("• Deleted for good: {} of junk and browser data.", n(s.junk)));
+    }
+    if s.to_trash.0 > 0 {
+        lines.push(format!("• Moved to the Trash: {} of your files.", n(s.to_trash)));
+    }
+    if s.dups.0 > 0 {
+        lines.push(format!("• Duplicate copies {}: {}.", gone(s.dup_to_trash), n(s.dups)));
+    }
+    if s.dup_all_copies > 0 {
+        lines.push(format!("  ⚠ In {} group(s) every copy is ticked, including the original.", s.dup_all_copies));
+    }
+    if s.photos.0 > 0 {
+        lines.push(format!("• Photos {}: {}.", gone(s.photos_to_trash), n(s.photos)));
+    }
+    if s.photos_in_library > 0 {
+        lines.push(format!("  {} of them are in your Photos library: they go to the album \"{}\" in Photos instead, for you to delete there.", s.photos_in_library, crate::shell::REVIEW_ALBUM));
+    }
+    if !s.apps.is_empty() {
+        lines.push(format!("• Uninstalled with their leftovers: {}.", names(&s.apps)));
+    }
+    if !s.startup.is_empty() {
+        lines.push(format!("• Turned off at startup (you can turn them on again): {}.", names(&s.startup)));
+    }
+    lines.push("Open browsers and apps are skipped.".into());
+    (lines.join("\n"), if s.apps.is_empty() { "CLEAN" } else { "CLEAN AND UNINSTALL" })
+}
+
+/// What a finished Super Clean did, for the done screen: title, lines and what an administrator
+/// could still remove.
+pub fn done_text(junk: &clean::CleanReport, dups: &clean::CleanReport, photos: &clean::CleanReport, apps: (usize, u64), stopped: usize, trashed: bool, errs: &[String]) -> (String, Vec<String>, Vec<(PathBuf, u64)>) {
+    let reports = [junk, dups, photos];
+    let freed: u64 = reports.iter().map(|r| r.freed).sum::<u64>() + apps.1;
+    let failed: usize = reports.iter().map(|r| r.failed).sum();
+    let admin: Vec<(PathBuf, u64)> = reports.iter().flat_map(|r| r.needs_admin.iter().cloned()).collect();
+    let mut lines = vec![format!("You freed up {}.", fmt_size(freed))];
+    if trashed {
+        lines.push("Files moved to the Trash can be put back from there until you empty it.".into());
+    }
+    if apps.0 > 0 {
+        lines.push(format!("{} app(s) uninstalled.", apps.0));
+    }
+    if stopped > 0 {
+        lines.push(format!("{stopped} startup item(s) turned off: turn them on again on the Startup screen."));
+    }
+    let in_use = failed.saturating_sub(admin.len());
+    if in_use > 0 {
+        lines.push(format!("{in_use} item(s) were in use."));
+    }
+    if !junk.skipped.is_empty() {
+        lines.push(format!("Close {} to clean it too.", junk.skipped.join(", ")));
+    }
+    lines.extend(reports.iter().flat_map(|r| r.notes.iter().cloned()));
+    lines.extend(errs.iter().take(3).cloned());
+    if errs.len() > 3 {
+        lines.push(format!("…and {} more problem(s).", errs.len() - 3));
+    }
+    let title = if errs.is_empty() && in_use == 0 && admin.is_empty() { "Super Clean finished" } else { "Super Clean finished, with problems" };
+    (title.into(), lines, admin)
+}
+
 impl Sweep {
+    /// The current ticks, counted for the confirmation.
+    pub fn super_selection(&self) -> Selection {
+        let s = &self.saved.settings;
+        let mut sel = Selection { dup_to_trash: s.dup_to_trash, photos_to_trash: s.photos_to_trash, ..Default::default() };
+        for c in self.quick.iter().flatten() {
+            for i in c.items.iter().filter(|i| i.selected) {
+                let slot = if c.to_trash { &mut sel.to_trash } else { &mut sel.junk };
+                *slot = (slot.0 + 1, slot.1 + i.size);
+            }
+        }
+        for g in self.dups.iter().flatten() {
+            let n = g.files.iter().filter(|f| f.selected).count();
+            sel.dups = (sel.dups.0 + n, sel.dups.1 + g.size * n as u64);
+            sel.dup_all_copies += (n > 0 && n == g.files.len()) as usize;
+        }
+        for x in self.photos.iter().flat_map(|r| r.all()).filter(|x| x.selected) {
+            sel.photos = (sel.photos.0 + 1, sel.photos.1 + x.size);
+            sel.photos_in_library += x.library_id.is_some() as usize;
+        }
+        sel.apps = self.apps.iter().flatten().filter(|a| a.selected).map(|a| a.name.clone()).collect();
+        sel.startup = self.startup.iter().flatten().filter(|i| can_stop(i) && self.super_stop.contains(&i.location)).map(|i| i.name.clone()).collect();
+        sel
+    }
+
     pub fn start_super(&mut self, ctx: &egui::Context) {
         clean::reset(&self.progress);
         self.done = None;
@@ -525,6 +636,36 @@ mod tests {
         for (t, to_trash) in [("Downloads", true), ("Large Files", true), ("Browsing history", false), ("Cookies", false), (crate::clean::AUTOFILL, false), (crate::clean::PASSWORDS, false)] {
             assert!(!crate::recommended(&cat(t, to_trash)), "{t} is yours to decide");
         }
+    }
+
+    #[test]
+    fn the_confirmation_lists_only_what_will_happen() {
+        let sel = super::Selection { junk: (3, 3_000_000), apps: vec!["Old App".into()], ..Default::default() };
+        let (body, verb) = super::confirm_text(&sel);
+        assert!(body.contains("Deleted for good: 3 item(s), 3.0 MB"), "{body}");
+        assert!(body.contains("Uninstalled with their leftovers: Old App."), "{body}");
+        assert!(!body.contains("Trash") && !body.contains("Photos"), "nothing about what isn't ticked: {body}");
+        assert_eq!(verb, "CLEAN AND UNINSTALL");
+        let sel = super::Selection { dups: (2, 10), dup_all_copies: 1, photos: (1, 5), photos_in_library: 1, photos_to_trash: true, ..Default::default() };
+        let (body, verb) = super::confirm_text(&sel);
+        assert!(body.contains("every copy is ticked") && body.contains("Photos library") && body.contains("Photos moved to the Trash"), "{body}");
+        assert_eq!(verb, "CLEAN");
+    }
+
+    #[test]
+    fn the_done_screen_counts_every_part() {
+        use crate::clean::CleanReport;
+        let junk = CleanReport { freed: 1_000_000, skipped: vec!["Safari".into()], ..Default::default() };
+        let dups = CleanReport { freed: 2_000_000, notes: vec!["dup note".into()], needs_admin: vec![("/x".into(), 5)], failed: 1, ..Default::default() };
+        let photos = CleanReport { notes: vec!["album note".into()], ..Default::default() };
+        let (title, lines, admin) = super::done_text(&junk, &dups, &photos, (1, 4_000_000), 2, true, &[]);
+        assert_eq!(lines[0], "You freed up 7.0 MB.", "apps count too");
+        let all = lines.join("|");
+        for want in ["put back", "1 app(s) uninstalled", "2 startup item(s) turned off", "Close Safari", "dup note", "album note"] {
+            assert!(all.contains(want), "{want} missing: {all}");
+        }
+        assert_eq!(admin.len(), 1, "duplicates' admin refusals are kept");
+        assert_eq!(title, "Super Clean finished, with problems");
     }
 
     #[test]
