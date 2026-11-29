@@ -18,8 +18,8 @@ cargo test -- --ignored --nocapture          # read-only scans of the real compu
 ./target/release/claybroom --page clutter --scan --screenshot out.png   # screenshot after the scan (--during: while scanning)
 ./target/release/claybroom --mechanics out.json   # measure what the build does, no window
 ./target/release/claybroom --mcp [--privacy minimal|names|full]   # MCP server on stdio for AI tools (read-only)
-cargo test --test mcp_stdio                  # drives --mcp end to end over stdio
-cargo test --features mcp-clean              # also the MCP cleaning tools (tests/mcp_clean.rs, in a temp home)
+cargo test --test mcp_clean                  # drives --mcp end to end over stdio (read-only tools)
+cargo test --features mcp-clean              # also the MCP cleaning tools (same file, in a temp home)
 sh packaging/macos-dmg.sh                    # universal .app + dist/Claybroom-v<version>.dmg
 ```
 

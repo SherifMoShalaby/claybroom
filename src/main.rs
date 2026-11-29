@@ -745,7 +745,7 @@ impl Sweep {
         clean::reset(&self.progress);
         self.done = None;
         let (s, p) = (self.saved.settings.clone(), self.progress.clone());
-        self.quick_job = Some(spawn(ctx, move || clean::scan_quick(&s, &p)));
+        self.quick_job = Some(spawn(ctx, move || clean::scan_junk(&s, &p, false)));
         self.page = Page::Quick;
     }
     fn start_clutter(&mut self, ctx: &egui::Context) {
@@ -1398,7 +1398,7 @@ impl Sweep {
                 let (cats, skipped) = clean::without_running(self.clutter.as_deref().unwrap_or_default());
                 self.clean_job = Some(spawn(ctx, move || {
                     let _lock = clean::CleanLock::wait(&p);
-                    let mut r = clean::clean_categories(&cats, &p);
+                    let mut r = clean::clean_categories_with(&cats, &p, &Default::default());
                     r.skipped = skipped;
                     Done::Clutter(r)
                 }));

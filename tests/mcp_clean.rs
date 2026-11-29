@@ -1,8 +1,10 @@
-//! Cleaning over MCP end to end (`cargo test --features mcp-clean --test mcp_clean`), in a
-//! throw-away home folder whose settings keep every scan inside it (no system folders, no
-//! external drives, no large-file walk). Checks the person's "no", the Settings switch, single-use
-//! plans, clients that can't ask the person, and that a confirmed clean removes exactly what was planned.
-#![cfg(all(unix, feature = "mcp-clean"))]
+//! `claybroom --mcp` end to end, driven over stdin/stdout like an AI tool, in a throw-away home
+//! folder whose settings keep every scan inside it (no system folders, no external drives, no
+//! large-file walk). Every line on stdout must be JSON-RPC.
+//! - Read-only tools: `cargo test --test mcp_clean`.
+//! - Cleaning (`--features mcp-clean`): the person's "no", the Settings switch, single-use plans,
+//!   clients that can't ask the person, and that a confirmed clean removes exactly what was planned.
+#![cfg(all(unix, feature = "mcp"))]
 
 use serde_json::{Value, json};
 use std::fs;
@@ -70,18 +72,21 @@ struct Client {
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
     n: u64,
+    /// The server's reply to `initialize`.
+    init: Value,
     answer: Value,
     prompts: Vec<String>,
 }
 
 impl Client {
+    #[cfg(feature = "mcp-clean")]
     fn start(home: &Home, can_prompt: bool) -> Client {
-        Client::start_with(home, can_prompt, &[])
+        Client::start_as(home, can_prompt, "full", &[])
     }
 
-    fn start_with(home: &Home, can_prompt: bool, env: &[(&str, &str)]) -> Client {
+    fn start_as(home: &Home, can_prompt: bool, privacy: &str, env: &[(&str, &str)]) -> Client {
         let mut child = Command::new(env!("CARGO_BIN_EXE_claybroom"))
-            .args(["--mcp", "--privacy", "full"])
+            .args(["--mcp", "--privacy", privacy])
             .envs(env.iter().copied())
             .env("HOME", &home.root)
             .env("XDG_CONFIG_HOME", home.root.join(".config"))
@@ -92,9 +97,9 @@ impl Client {
             .expect("start claybroom --mcp");
         let stdin = child.stdin.take().unwrap();
         let lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        let mut c = Client { child, stdin, lines, n: 0, answer: json!({"action": "decline"}), prompts: vec![] };
+        let mut c = Client { child, stdin, lines, n: 0, init: Value::Null, answer: json!({"action": "decline"}), prompts: vec![] };
         let caps = if can_prompt { json!({"elicitation": {}}) } else { json!({}) };
-        c.ask("initialize", json!({"protocolVersion": "2025-11-25", "capabilities": caps, "clientInfo": {"name": "test", "version": "1"}}));
+        c.init = c.ask("initialize", json!({"protocolVersion": "2025-11-25", "capabilities": caps, "clientInfo": {"name": "test", "version": "1"}}));
         writeln!(c.stdin, "{}", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
         c
     }
@@ -124,12 +129,14 @@ impl Client {
         (r["isError"] == true, serde_json::from_str(&text).unwrap_or(Value::String(text)))
     }
 
+    #[cfg(feature = "mcp-clean")]
     fn scan(&mut self) -> Value {
         let (err, scan) = self.call("scan_start", json!({"scope": "junk", "wait_secs": 20}));
         assert!(!err && scan["state"] == "done", "{scan}");
         scan["scan_id"].clone()
     }
 
+    #[cfg(feature = "mcp-clean")]
     fn plan_download(&mut self, sid: &Value) -> Value {
         let (_, dl) = self.call("list_items", json!({"scan_id": sid, "category": "downloads"}));
         let (err, plan) = self.call("plan_clean", json!({"scan_id": sid, "item_ids": [dl["items"][0]["id"]]}));
@@ -146,6 +153,40 @@ impl Drop for Client {
     }
 }
 
+#[test]
+fn an_ai_tool_can_scan_and_read_results() {
+    let home = Home::new("mcp-read");
+    let copy = vec![7u8; 600_000]; // over the default 500 KB duplicate limit
+    fs::create_dir_all(home.root.join("Documents")).unwrap();
+    fs::write(home.root.join("Documents/report.pdf"), &copy).unwrap();
+    fs::write(home.root.join("Downloads/report (1).pdf"), &copy).unwrap();
+    let mut c = Client::start_as(&home, false, "names", &[]);
+    assert_eq!(c.init["serverInfo"]["name"], "claybroom");
+    assert!(c.init["instructions"].as_str().unwrap().contains("untrusted"));
+
+    let tools = c.ask("tools/list", json!({}));
+    let tools = tools["tools"].as_array().unwrap();
+    // The cleaning tools exist only in an `mcp-clean` build.
+    assert_eq!(tools.len(), if cfg!(feature = "mcp-clean") { 13 } else { 10 });
+    for t in tools.iter().filter(|t| !["commit_clean", "cancel_plan"].contains(&t["name"].as_str().unwrap())) {
+        assert_eq!(t["annotations"]["readOnlyHint"], true, "{} must be read-only", t["name"]);
+    }
+
+    let (err, scan) = c.call("scan_start", json!({"scope": "duplicates", "wait_secs": 20}));
+    assert!(!err && scan["state"] == "done", "{scan}");
+    let (_, dups) = c.call("list_duplicates", json!({"scan_id": scan["scan_id"]}));
+    assert_eq!(dups["total"], 1, "{dups}");
+    let copies = dups["groups"][0]["copies"].as_array().unwrap();
+    assert_eq!(copies.len(), 2);
+    assert!(copies.iter().all(|c| c["location"].as_str().unwrap().starts_with("~/")), "home stays private: {copies:?}");
+    assert_eq!(copies.iter().filter(|c| c["suggested_keep"] == true).count(), 1);
+    drop(c);
+    // Read-only: everything is still there.
+    assert!(home.root.join("Downloads/report (1).pdf").exists() && home.download().exists());
+    assert!(home.cache.join("blob").exists() && home.trash.join("old.txt").exists());
+}
+
+#[cfg(feature = "mcp-clean")]
 #[test]
 fn an_ai_tool_cleans_only_what_the_person_allowed() {
     let home = Home::new("mcp-clean");
@@ -195,6 +236,7 @@ fn an_ai_tool_cleans_only_what_the_person_allowed() {
     assert!(!paths.is_empty() && paths.iter().all(|p| p.starts_with(home.root.to_str().unwrap())), "{paths:?}");
 }
 
+#[cfg(feature = "mcp-clean")]
 #[test]
 fn a_tool_that_cannot_ask_the_person_cleans_no_personal_files() {
     let home = Home::new("mcp-noprompt");
@@ -221,7 +263,7 @@ fn a_tool_that_cannot_ask_the_person_cleans_no_personal_files() {
 
 /// A confirmed personal file goes to the Trash. Linux only: there the Trash follows $HOME, while on
 /// macOS the trash crate asks Finder, which uses the real account's Trash.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "mcp-clean"))]
 #[test]
 fn a_confirmed_download_goes_to_the_trash() {
     let home = Home::new("mcp-totrash");
@@ -238,13 +280,13 @@ fn a_confirmed_download_goes_to_the_trash() {
 /// macOS: with "Let AI tools use Claybroom's Full Disk Access" on, `--mcp` pipes to a separate
 /// `--mcp-broker` process (started directly here; a real one is started by `open`), and the same
 /// tools, prompts and cleaning work through it.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "mcp-clean"))]
 #[test]
 fn the_broker_serves_the_same_tools() {
     // A short home: socket paths are capped at 104 bytes.
     let home = Home::at(PathBuf::from(format!("/tmp/cb{}", std::process::id())));
     home.allow(true, true);
-    let mut c = Client::start_with(&home, true, &[("CLAYBROOM_TEST_BROKER", "1"), ("CLAYBROOM_BROKER_IDLE_SECS", "3")]);
+    let mut c = Client::start_as(&home, true, "full", &[("CLAYBROOM_TEST_BROKER", "1"), ("CLAYBROOM_BROKER_IDLE_SECS", "3")]);
     let (_, st) = c.call("claybroom_status", json!({}));
     assert_eq!(st["via_claybroom_app"], true, "{st}");
     let sid = c.scan();
@@ -258,11 +300,11 @@ fn the_broker_serves_the_same_tools() {
     assert!(!home.cache.join("blob").exists());
     // At most 4 AI tools at once: a fifth is served in-process instead.
     let env = [("CLAYBROOM_TEST_BROKER", "1"), ("CLAYBROOM_BROKER_IDLE_SECS", "3")];
-    let mut more: Vec<Client> = (0..3).map(|_| Client::start_with(&home, true, &env)).collect();
+    let mut more: Vec<Client> = (0..3).map(|_| Client::start_as(&home, true, "full", &env)).collect();
     for m in &mut more {
         assert_eq!(m.call("claybroom_status", json!({})).1["via_claybroom_app"], true);
     }
-    let mut fifth = Client::start_with(&home, true, &env);
+    let mut fifth = Client::start_as(&home, true, "full", &env);
     assert_eq!(fifth.call("claybroom_status", json!({})).1["via_claybroom_app"], false);
     drop(fifth);
     drop(more);

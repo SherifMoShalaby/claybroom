@@ -41,7 +41,7 @@ fn surviving(tag: &str, names: &[&str], excludes: &[&'static str]) -> Vec<String
     let p = clean::Progress::default();
     let items = clean::run_rules(vec![clean::rule(vec![d.clone()], excludes.to_vec(), true, true)], &p);
     let cat = clean::Category { title: "probe".into(), tip: "", items, to_trash: false, open: false, browser: false };
-    clean::clean_categories(&[cat], &p);
+    clean::clean_categories_with(&[cat], &p, &Default::default());
     let left = names.iter().filter(|n| d.join(n).join("data").exists()).map(|n| n.to_string()).collect();
     let _ = fs::remove_dir_all(&d);
     left
@@ -67,7 +67,7 @@ fn smallest_large_file(limit: u64) -> u64 {
     for (name, size) in [("below.bin", limit - 1), ("at.bin", limit)] {
         fs::File::create(d.join("docs").join(name)).unwrap().set_len(size).unwrap();
     }
-    let found = clean::scan_large(&d, limit, &clean::Progress::default());
+    let found = clean::scan_large_in(&d, &d, limit, &clean::Progress::default());
     let _ = fs::remove_dir_all(&d);
     found.iter().map(|i| i.size).min().unwrap_or(0)
 }
@@ -101,7 +101,7 @@ pub fn measure() -> Value {
         let p = clean::Progress::default();
         let items = clean::run_rules(vec![clean::rule(vec![d.clone()], vec![], false, true)], &p);
         let cat = clean::Category { title: "Trash".into(), tip: "", items, to_trash: false, open: false, browser: false };
-        clean::clean_categories(&[cat], &p);
+        clean::clean_categories_with(&[cat], &p, &Default::default());
         put("trash deletes empty folders", json!(!d.join("old").exists()), "Trash rule cleaned a folder holding an empty folder");
         let _ = fs::remove_dir_all(&d);
     }

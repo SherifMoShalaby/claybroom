@@ -40,7 +40,7 @@ Mostly yes. Headless precedents already exist:
 | Engine entry point | Signature | Notes |
 |---|---|---|
 | `clean::scan_clutter` | `(&Settings, &Progress) -> Vec<Category>` (`src/clean.rs:353`) | Includes Downloads, Large files and external drives, according to the settings |
-| `clean::scan_junk` / `scan_quick` | `src/clean.rs:854`, `src/clean.rs:848` | Merges browser data and avoids counting it twice (`src/clean.rs:862-883`) |
+| `clean::scan_junk` (Quick Clean with `everything: false`) | `src/clean.rs:854` | Merges browser data and avoids counting it twice (`src/clean.rs:862-883`) |
 | `clean::scan_browsers` | `src/clean.rs:775` | Per-browser categories, including passwords and autofill (`src/clean.rs:828-829`) |
 | `clean::scan_duplicates` | `src/clean.rs:1129` | Takes a folder list and pre-ticks Keep newest (`src/clean.rs:1189`) |
 | `photos::scan` / `photos::roots` | `src/photos.rs:278`, `src/photos.rs:69` | Keeps 256 px thumbnails in memory (`src/photos.rs:26-31`). MCP must never return them |
@@ -544,7 +544,7 @@ worth it if blind spots turn out to matter in practice.
    - Sanitisation strips bidi, control characters and newlines.
    - Privacy `names` mode never emits the absolute home path.
    - Every `list_*` page is under the byte budget with 10,000 synthetic items.
-2. **Stdio round-trip test.** `tests/mcp_stdio.rs` (Unix only) spawns `env!("CARGO_BIN_EXE_claybroom") --mcp` with:
+2. **Stdio round-trip test.** `tests/mcp_clean.rs` (Unix only; it started as `tests/mcp_stdio.rs`) spawns `env!("CARGO_BIN_EXE_claybroom") --mcp` with:
    - `HOME` and `XDG_CONFIG_HOME` pointed at a temp dir, so `dirs::home_dir`/`config_dir` resolve there;
    - a debug-only `CLAYBROOM_MCP_SANDBOX=<dir>` (behind `cfg(debug_assertions)`) that confines every scan root to that dir. Without it, `scan_system` (on by default, `src/clean.rs:133`) would read the real `/Library/Caches`.
 
@@ -576,7 +576,7 @@ worth it if blind spots turn out to matter in practice.
   - round-trip test;
   - docs.
 - **Files:**
-  - new `src/mcp.rs` (~600 lines) and `tests/mcp_stdio.rs`;
+  - new `src/mcp.rs` (~600 lines) and the stdio test (now `tests/mcp_clean.rs`);
   - `src/main.rs`: `mod mcp`, the early return, and moving `recommended`/`stat_key` out;
   - `src/screens.rs`: `apply_preset` moves to `clean.rs`;
   - `src/super_clean.rs`: `is_unused`/`can_stop` become `pub(crate)`;

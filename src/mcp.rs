@@ -220,7 +220,7 @@ impl Server {
             } else {
                 // Only the newest scan of each scope is kept (results can be large).
                 scans.retain(|_, s| s.scope != a.scope);
-                let id = new_id();
+                let id = format!("scan_{}", token());
                 let (progress, found) = (clean::Progress::default(), Arc::new(Mutex::new(None)));
                 let (p, f, scope, dirs) = (progress.clone(), found.clone(), a.scope, folders.clone());
                 std::thread::spawn(move || *f.lock().unwrap() = Some(run(scope, &dirs, &p)));
@@ -519,10 +519,6 @@ fn paged<T>(v: &[T], offset: Option<usize>, limit: Option<usize>) -> (&[T], Opti
 
 fn secs(t: Option<SystemTime>) -> Option<u64> {
     t.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs())
-}
-
-fn new_id() -> String {
-    format!("scan_{}", token())
 }
 
 /// A hard-to-guess token from the OS-seeded hasher keys. ponytail: ids only point into what this

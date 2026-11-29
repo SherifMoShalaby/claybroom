@@ -114,7 +114,6 @@ pub struct Settings {
     pub history_age_idx: usize,
     pub schedules: std::collections::BTreeMap<String, crate::schedule::Schedule>,
     pub allowlist: Vec<String>,
-    /// Settings › General › Appearance: 0 Original, 1 Warm (Claude-inspired).
     /// Settings › General › Appearance: 0 match the system's light/dark (default), 1 light, 2 dark.
     pub appearance: u8,
     /// Ask GitHub for a newer release when Claybroom starts. Off by default (nothing is sent
@@ -514,7 +513,7 @@ pub fn scan_clutter(s: &Settings, p: &Progress) -> Vec<Category> {
 
     if s.scan_large_files {
         let min = LARGE_FILE_SIZES[s.large_file_idx.min(5)];
-        let items = if s.large_whole_disk { scan_large_in(&computer_root(), &h, min, p) } else { scan_large(&h, min, p) };
+        let items = if s.large_whole_disk { scan_large_in(&computer_root(), &h, min, p) } else { scan_large_in(&h, &h, min, p) };
         cats.push(Category {
             title: "Large Files".into(),
             tip: if s.large_whole_disk { "Big files anywhere on your computer outside the system, over the size set in Settings." } else { "Big files in your home folder, over the size set in Settings." },
@@ -571,10 +570,6 @@ fn scan_external(p: &Progress) -> Vec<Item> {
         }
     }
     out
-}
-
-pub(crate) fn scan_large(home: &Path, min: u64, p: &Progress) -> Vec<Item> {
-    scan_large_in(home, home, min, p)
 }
 
 /// The startup disk: `/`, or the Windows system drive.
@@ -861,11 +856,6 @@ fn scan_browsers_in(p: &Progress, base: f32, span: f32, off: &[String]) -> Vec<B
     }
     say(p, "");
     out
-}
-
-/// Quick Clean: caches, logs and the Trash, plus every browser's caches, history and cookies.
-pub fn scan_quick(s: &Settings, p: &Progress) -> Vec<Category> {
-    scan_junk(s, p, false)
 }
 
 /// Quick Clean's list, or with `everything` every Clean clutter category too (Super Clean),
@@ -1271,14 +1261,11 @@ pub struct CleanLock(PathBuf);
 
 impl CleanLock {
     pub fn take() -> Option<CleanLock> {
-        CleanLock::take_file("clean.lock")
+        CleanLock::take_in(&crate::schedule::dir(), "clean.lock")
     }
 
-    /// The same kind of lock under another file name (`log.lock` guards the pending Statistics logs).
-    pub(crate) fn take_file(name: &str) -> Option<CleanLock> {
-        CleanLock::take_in(&crate::schedule::dir(), name)
-    }
-
+    /// The same kind of lock in any folder and under any name (`log.lock` guards the pending
+    /// Statistics logs).
     pub(crate) fn take_in(dir: &Path, name: &str) -> Option<CleanLock> {
         let path = dir.join(name);
         let _ = fs::create_dir_all(&dir);
@@ -1411,10 +1398,6 @@ fn db_kind(path: &Path, chromium: bool) -> crate::browser_pro::Db {
         (false, "Cookies.binarycookies") => Db::SafariCookies,
         _ => Db::None,
     }
-}
-
-pub fn clean_categories(cats: &[Category], p: &Progress) -> CleanReport {
-    clean_categories_with(cats, p, &crate::browser_pro::BrowserOpts::default())
 }
 
 /// Clean, editing browser databases where the cookie allowlist or "only older history" asks for it.
@@ -1635,7 +1618,7 @@ mod tests {
     #[ignore]
     fn scan_this_computer() {
         let p = Progress::default();
-        for c in scan_quick(&Settings::default(), &p) {
+        for c in scan_junk(&Settings::default(), &p, false) {
             println!("{:<28} {:>10} {:>5} items, {} selected", c.title, fmt_size(c.size()), c.items.len(), c.selected_count());
         }
     }
