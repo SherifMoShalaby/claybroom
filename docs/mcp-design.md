@@ -640,7 +640,7 @@ Startup-item toggling stays out: it is reversible, but system items start admini
 5. **Before Phase 2 ships**, all three are required:
    - an outside security review of the cleaning tools;
    - on macOS, MCP scans run through the Claybroom app so they use its Full Disk Access (the LaunchServices broker in section 7);
-   - a stable, unversioned `claybroom.exe` in Windows releases.
+   - a stable, unversioned `claybroom.exe` in Windows releases. *Started 2026-11-29: `release.yml` attaches `claybroom.exe` next to the versioned exe; done once a tagged release shows it.*
 
 ## Phase 2 status (2026-11-29)
 

@@ -128,7 +128,7 @@ Get the latest version from the **[Releases page](https://github.com/SherifMoSha
 | Platform | File | First run |
 |---|---|---|
 | **macOS** (Apple silicon and Intel) | `Claybroom-v<version>.dmg` | Drag Claybroom to Applications. The first time, right-click it › **Open**. |
-| **Windows** (64-bit) | `Claybroom-v<version>-windows-x64.exe` | If SmartScreen asks: **More info › Run anyway**. |
+| **Windows** (64-bit) | `Claybroom-v<version>-windows-x64.exe`, or the same program as [`claybroom.exe`](https://github.com/SherifMoShalaby/claybroom/releases/latest/download/claybroom.exe) | If SmartScreen asks: **More info › Run anyway**. `claybroom.exe` keeps its name in every release, so keep it in one place (for example `%LOCALAPPDATA%\Programs\Claybroom`) and replace it to update. |
 | **Linux** (x64) | `Claybroom-v<version>-linux-x64.tar.gz` | Extract and run `claybroom`. The tray icon needs GTK 3 and libayatana-appindicator3. |
 
 > [!TIP]
@@ -143,7 +143,7 @@ Claybroom can answer questions from AI tools like Claude Code, Claude Desktop, C
 claude mcp add --transport stdio --scope user claybroom -- /Applications/Claybroom.app/Contents/MacOS/claybroom --mcp
 ```
 
-For Claude Desktop, Codex or Cursor, point the tool at the same command: `claybroom --mcp`. An AI tool can narrow a duplicate or large-file scan to folders inside your home folder, never outside it.
+For Claude Desktop, Codex or Cursor, point the tool at the same command: `claybroom --mcp`. On Windows, use `claybroom.exe` from the release (its name never changes, so the setting survives updates). An AI tool can narrow a duplicate or large-file scan to folders inside your home folder, never outside it.
 
 - **Privacy:** by default the AI sees file names and `~/`-relative locations. Add `--privacy minimal` for sizes and counts only, or `--privacy full` for absolute paths. Whatever it sees goes to the AI tool's model.
 - **macOS:** the scan runs with the AI tool's permissions, so without Full Disk Access for that tool (Terminal, Claude…), the Trash, Mail downloads and some browser data stay hidden. Claybroom says so in its results.

@@ -46,6 +46,8 @@ jobs:
           cargo build --release
           mkdir -p dist
           cp target/release/claybroom.exe "dist/Claybroom-${GITHUB_REF_NAME}-windows-x64.exe"
+          # The same program under a name that never changes, so links and AI tool configs survive updates.
+          cp target/release/claybroom.exe dist/claybroom.exe
 
       - name: macOS .dmg
         if: matrix.name == 'macos'
