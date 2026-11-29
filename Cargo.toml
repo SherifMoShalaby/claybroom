@@ -10,6 +10,8 @@ repository = "https://github.com/SherifMoShalaby/claybroom"
 default = ["mcp"]
 # `claybroom --mcp`: a Model Context Protocol server for AI tools (see docs/mcp-design.md).
 mcp = ["dep:rmcp", "dep:tokio", "dep:schemars"]
+# Cleaning tools for --mcp. Off until the ship gates in docs/mcp-design.md (Decisions) are met.
+mcp-clean = ["mcp", "rmcp/elicitation"]
 
 [dependencies]
 rmcp = { version = "=3.12.0", default-features = false, features = ["server", "macros", "transport-io"], optional = true }

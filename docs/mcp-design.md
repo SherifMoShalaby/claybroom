@@ -642,6 +642,18 @@ Startup-item toggling stays out: it is reversible, but system items start admini
    - on macOS, MCP scans run through the Claybroom app so they use its Full Disk Access (the LaunchServices broker in section 7);
    - a stable, unversioned `claybroom.exe` in Windows releases.
 
+## Phase 2 status (2026-11-29)
+
+Built behind the off-by-default Cargo feature `mcp-clean` (`src/mcp_clean.rs`, `tests/mcp_clean.rs`), so release builds stay read-only:
+
+- `plan_clean`, `commit_clean`, `cancel_plan`; item ids in every `list_*` result; `scan_start` takes `folders` (inside home only, canonicalised).
+- Settings › General › "Let AI tools clean junk" (`Settings::mcp_clean`, off). It is re-read at every commit; off means no commit at all.
+- Tiers are default-deny by exact title (§4.4). T1 junk needs only the switch; T2 and Trash emptying need an accepted legacy elicitation every time, and every other outcome (decline, cancel, timeout, no capability, `2026-07-28` client) removes nothing.
+- Personal files are forced to the Trash; one copy of every duplicate or look-alike group is always kept; Photos-library photos are refused.
+- Revalidation at commit (link, type, folder, protected and denied roots, mtime for personal items), `without_running` again, limits, one commit per 30 s, `clean.lock`, `mcp-audit.jsonl`, and `mcp-log.json` for Statistics.
+
+Not built yet: MRTR (`2026-07-28` clients can't confirm personal items), `open_in_claybroom`, the GUI and scheduled job taking `clean.lock`, periodic Statistics ingest while the GUI runs, `photos::clean` through `remove_path`, the mechanics rows (added when the feature ships). The three ship gates in Decisions are all still open.
+
 ## Side findings (independent of MCP)
 
 - **Statistics bug:** app caches are counted as "Other". `stat_key` matches `"application cache"` (`src/main.rs:190`), but the category is titled `"App caches"` (`src/clean.rs:403`).

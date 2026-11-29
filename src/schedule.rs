@@ -52,7 +52,7 @@ pub fn wanted(s: &Settings) -> bool {
     s.trash_auto || s.schedules.values().any(|x| x.freq > 0)
 }
 
-fn dir() -> PathBuf {
+pub(crate) fn dir() -> PathBuf {
     dirs::config_dir().unwrap_or_else(clean::home).join("claybroom")
 }
 
@@ -77,12 +77,27 @@ pub fn last_runs() -> BTreeMap<String, u64> {
 }
 
 /// Cleanings the background job did, for the Statistics page: (time, key, bytes, items).
+/// Also the cleanings AI tools did over MCP (`mcp-log.json`).
 pub fn take_pending_log() -> Vec<(u64, String, u64, u64)> {
-    let v: Vec<(u64, String, u64, u64)> = read_json("scheduled-log.json");
-    if !v.is_empty() {
-        let _ = std::fs::write(dir().join("scheduled-log.json"), b"[]");
+    let mut all = vec![];
+    for name in ["scheduled-log.json", "mcp-log.json"] {
+        let v: Vec<(u64, String, u64, u64)> = read_json(name);
+        if !v.is_empty() {
+            let _ = std::fs::write(dir().join(name), b"[]");
+        }
+        all.extend(v);
     }
-    v
+    all
+}
+
+/// Add cleanings to a pending log the app reads on start.
+/// ponytail: read-modify-write without a lock, like scheduled-log.json; a lost entry only costs a Statistics row.
+#[cfg(feature = "mcp-clean")]
+pub(crate) fn append_log(name: &str, entries: Vec<(u64, String, u64, u64)>) {
+    let mut log: Vec<(u64, String, u64, u64)> = read_json(name);
+    log.extend(entries);
+    let _ = std::fs::create_dir_all(dir());
+    let _ = std::fs::write(dir().join(name), serde_json::to_vec(&log).unwrap_or_default());
 }
 
 /// `claybroom --scheduled-clean`: clean the browsers that are due and closed, empty old Trash.

@@ -1,0 +1,490 @@
+//! Cleaning over MCP (Cargo feature `mcp-clean`, off until the ship gates in docs/mcp-design.md
+//! are met). The AI tool never names a path: it picks item ids from a scan this server holds,
+//! `plan_clean` freezes them into a short-lived plan, and `commit_clean` re-checks every item
+//! before removing it. The safety doesn't depend on the model:
+//! - nothing is removed unless the person turned on Settings › "Let AI tools clean junk";
+//! - only regenerable junk is then removed without asking; personal files, emptying the Trash and
+//!   browser history or cookies need the person's yes in an MCP prompt each time (fails closed);
+//! - personal files always go to the Trash; passwords, autofill, apps, startup items and
+//!   Photos-library photos are never cleaned here.
+use crate::mcp::{Found, Out, Server, out, slug, text, token, unknown};
+use crate::{clean, schedule};
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::service::RequestContext;
+use rmcp::{RoleServer, tool, tool_router};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant, SystemTime};
+
+pub const PLAN_SECS: u64 = 600;
+pub const MAX_BYTES: u64 = 20_000_000_000;
+pub const MAX_ITEMS: usize = 2000;
+pub const COMMIT_GAP_SECS: u64 = 30;
+const LOCK_STALE_SECS: u64 = 600;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tier {
+    /// Rebuilt by apps: deleted for good, no prompt once the person allowed AI cleaning.
+    Junk,
+    /// The person's files (to the Trash) or browser history and cookies: a yes every time.
+    Personal,
+    /// Emptying the Trash: permanent, a yes every time, never with Trash-bound items.
+    EmptyTrash,
+}
+
+/// What an AI tool may do with a category. Default-deny: a title not named here (saved passwords,
+/// autofill, anything new) is never cleaned over MCP.
+pub fn tier(title: &str, path: &Path) -> Option<Tier> {
+    match title {
+        "App caches" | "Log Files" | "Developer leftovers" | "Web cache" => Some(Tier::Junk),
+        // A drive's .Trashes is that drive's Trash; the rest is macOS helper files.
+        "Junk on external drives" if path.components().any(|c| c.as_os_str() == ".Trashes") => Some(Tier::EmptyTrash),
+        "Junk on external drives" => Some(Tier::Junk),
+        "Trash" => Some(Tier::EmptyTrash),
+        "Downloads" | "Large Files" | "Browsing history" | "Cookies" | "Duplicates" | "Photos" => Some(Tier::Personal),
+        _ => None,
+    }
+}
+
+/// Folders that are never removed as a whole, whatever a scan says.
+fn denied(p: &Path) -> bool {
+    let home = clean::home();
+    let named = ["Documents", "Desktop", "Downloads", "Library", "Pictures", "Movies", "Music", "Applications"];
+    p == home
+        || p.parent() == Some(home.as_path()) && p.file_name().is_some_and(|n| named.iter().any(|x| n == *x))
+        || ["/Applications", "/Library", "/Users", "/Volumes", "/private", "/var", "/opt"].iter().any(|x| p == Path::new(x))
+        || p.parent() == Some(Path::new("/Volumes"))
+}
+
+#[derive(Default)]
+pub struct State {
+    plans: Mutex<HashMap<String, Plan>>,
+    last_commit: Mutex<Option<Instant>>,
+}
+
+struct Entry {
+    item: clean::Item,
+    title: String,
+    browser: bool,
+    tier: Tier,
+    /// The canonical parent folder when planned: the item must still be there at commit.
+    root: PathBuf,
+    is_dir: bool,
+    mtime: Option<SystemTime>,
+}
+
+impl Entry {
+    /// Personal files that aren't browser databases go to the Trash, whatever the settings say.
+    fn to_trash(&self) -> bool {
+        self.tier == Tier::Personal && !self.browser
+    }
+}
+
+struct Plan {
+    scan_id: String,
+    made: Instant,
+    entries: Vec<Entry>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct PlanClean {
+    scan_id: String,
+    /// Junk category ids from scan_summary (e.g. "app_caches"): their recommended items are added.
+    categories: Option<Vec<String>>,
+    /// Item ids from list_items, list_duplicates or list_photos.
+    item_ids: Option<Vec<String>>,
+    /// Add every duplicate copy Claybroom suggests removing (one copy of each group is always kept).
+    suggested_duplicates: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct PlanRef {
+    plan_id: String,
+}
+
+/// The prompt the person answers before personal items are removed.
+#[derive(Deserialize, JsonSchema)]
+struct Confirm {
+    /// Remove the items described above.
+    remove: bool,
+}
+rmcp::elicit_safe!(Confirm);
+
+#[tool_router(router = clean_router, vis = "pub(crate)")]
+impl Server {
+    #[tool(description = "Turn a selection from a finished scan into a cleaning plan (valid 10 minutes). Select junk category ids (their recommended items), item ids from the list_* tools, and/or suggested_duplicates. Returns what would be deleted or moved to the Trash, what was refused and why, and whether the person must confirm. Changes nothing on disk.", annotations(read_only_hint = true, open_world_hint = false))]
+    fn plan_clean(&self, Parameters(a): Parameters<PlanClean>) -> Out {
+        let (entries, refused) = {
+            let found = {
+                let scans = self.scans.lock().unwrap();
+                scans.get(&a.scan_id).ok_or_else(unknown)?.found.clone()
+            };
+            let guard = found.lock().unwrap();
+            let f = guard.as_ref().ok_or("The scan is still running: wait with scan_status.")?;
+            select(f, &a)?
+        };
+        if entries.is_empty() {
+            return out(json!({ "plan_id": null, "message": "Nothing to clean in this selection.", "refused": refused }));
+        }
+        if entries.iter().any(|e| e.tier == Tier::EmptyTrash) && entries.iter().any(Entry::to_trash) {
+            return Err("Emptying the Trash can't be in the same plan as files moved to the Trash: make two plans.".into());
+        }
+        let bytes: u64 = entries.iter().map(|e| e.item.size).sum();
+        if bytes > MAX_BYTES || entries.len() > MAX_ITEMS {
+            return Err(format!("Too much for one plan (limit {} and {MAX_ITEMS} items): select less, or use the Claybroom window.", clean::fmt_size(MAX_BYTES)));
+        }
+        let total = |f: &dyn Fn(&Entry) -> bool| {
+            let v: Vec<&Entry> = entries.iter().filter(|e| f(e)).collect();
+            json!({ "items": v.len(), "bytes": v.iter().map(|e| e.item.size).sum::<u64>(), "size": clean::fmt_size(v.iter().map(|e| e.item.size).sum()) })
+        };
+        let v = json!({
+            "expires_in_s": PLAN_SECS,
+            "delete_forever": total(&|e| !e.to_trash() && !e.browser),
+            "browser_data": total(&|e| e.browser),
+            "to_trash": total(&|e| e.to_trash()),
+            "confirmation": confirmation(&entries, schedule::read_settings().mcp_clean),
+            "refused": refused,
+        });
+        let id = format!("plan_{}", token());
+        let mut plans = self.clean.plans.lock().unwrap();
+        plans.retain(|_, p| p.made.elapsed().as_secs() < PLAN_SECS);
+        plans.insert(id.clone(), Plan { scan_id: a.scan_id, made: Instant::now(), entries });
+        let mut v = v;
+        v["plan_id"] = json!(id);
+        out(v)
+    }
+
+    #[tool(description = "Carry out a plan from plan_clean (once). Every item is checked again first. Junk is deleted; personal files go to the Trash. If the plan has personal files, the Trash or browser history or cookies, the person is asked to confirm in a prompt; without a yes nothing is removed.", annotations(destructive_hint = true, idempotent_hint = true, open_world_hint = false))]
+    async fn commit_clean(&self, Parameters(a): Parameters<PlanRef>, ctx: RequestContext<RoleServer>) -> Out {
+        // Single use: a plan is gone once it's tried.
+        let plan = self.clean.plans.lock().unwrap().remove(&a.plan_id).ok_or("Unknown, used or expired plan_id: make a new plan.")?;
+        if plan.made.elapsed().as_secs() >= PLAN_SECS {
+            return Err("This plan expired: make a new one.".into());
+        }
+        if !self.scans.lock().unwrap().contains_key(&plan.scan_id) {
+            return Err("The plan's scan was replaced by a newer one: plan again from the new scan.".into());
+        }
+        let s = schedule::read_settings();
+        if !s.mcp_clean {
+            return Err("Cleaning by AI tools is off. The person can turn it on in Claybroom › Settings › General › \"Let AI tools clean junk\". Until then, the person can clean in the Claybroom window.".into());
+        }
+        if let Some(t) = *self.clean.last_commit.lock().unwrap()
+            && t.elapsed().as_secs() < COMMIT_GAP_SECS
+        {
+            return Err(format!("One clean per {COMMIT_GAP_SECS} seconds: try again shortly."));
+        }
+        let how = if plan.entries.iter().all(|e| e.tier == Tier::Junk) {
+            "setting"
+        } else {
+            let msg = prompt_text(&plan.entries, |p| self.place(p));
+            match ctx.peer.elicit_with_timeout::<Confirm>(msg, Some(Duration::from_secs(300))).await {
+                Ok(Some(Confirm { remove: true })) => "prompt",
+                Ok(_) | Err(rmcp::service::ElicitationError::UserDeclined) | Err(rmcp::service::ElicitationError::UserCancelled) => {
+                    return out(json!({ "removed": 0, "message": "The person didn't confirm, so nothing was removed." }));
+                }
+                Err(_) => {
+                    return Err("This needs the person's yes, but this AI tool can't show a confirmation prompt (MCP elicitation). Nothing was removed: the person can clean these in the Claybroom window.".into());
+                }
+            }
+        };
+        let _lock = Lock::take().ok_or("Claybroom is already cleaning: try again in a minute.")?;
+        *self.clean.last_commit.lock().unwrap() = Some(Instant::now());
+        let client = ctx.peer.peer_info().map(|i| i.client_info.name.clone()).unwrap_or_default();
+        out(commit(plan, &s, how, &client, &a.plan_id))
+    }
+
+    #[tool(description = "Throw away a plan from plan_clean without cleaning.", annotations(idempotent_hint = true, open_world_hint = false))]
+    fn cancel_plan(&self, Parameters(a): Parameters<PlanRef>) -> Out {
+        let had = self.clean.plans.lock().unwrap().remove(&a.plan_id).is_some();
+        out(json!({ "cancelled": had }))
+    }
+}
+
+fn confirmation(entries: &[Entry], allowed: bool) -> &'static str {
+    match () {
+        _ if !allowed => "off: the person must first turn on Claybroom › Settings › General › \"Let AI tools clean junk\"",
+        _ if entries.iter().all(|e| e.tier == Tier::Junk) => "none: allowed in Claybroom's settings",
+        _ => "prompt: the person is asked to confirm when you call commit_clean",
+    }
+}
+
+/// Resolve a selection into plan entries; refused ones come back with a reason.
+fn select(f: &Found, a: &PlanClean) -> Result<(Vec<Entry>, Vec<Value>), String> {
+    let mut picked: Vec<(clean::Item, String, bool)> = vec![];
+    let mut refused: Vec<Value> = vec![];
+    let cats = f.junk.as_deref().unwrap_or_default();
+    for want in a.categories.iter().flatten() {
+        let Some(c) = cats.iter().find(|c| &slug(&c.title) == want) else {
+            refused.push(json!({ "category": text(want, 60), "reason": "unknown category in this scan" }));
+            continue;
+        };
+        picked.extend(c.items.iter().filter(|i| i.selected).map(|i| (i.clone(), c.title.clone(), c.browser)));
+    }
+    let dups = f.dups.as_deref().unwrap_or_default();
+    // (group, copy) of every duplicate picked, to make sure one copy of each group stays.
+    let mut dup_picks: Vec<(usize, usize)> = vec![];
+    if a.suggested_duplicates == Some(true) {
+        for (g, grp) in dups.iter().enumerate() {
+            dup_picks.extend(grp.files.iter().enumerate().filter(|(_, c)| c.selected).map(|(i, _)| (g, i)));
+        }
+    }
+    let photos = f.photos.as_ref();
+    let mut photo_picks: Vec<(Option<usize>, usize)> = vec![];
+    for id in a.item_ids.iter().flatten() {
+        let mut bad = || refused.push(json!({ "id": text(id, 40), "reason": "unknown id in this scan" }));
+        let nums: Vec<usize> = id.get(1..).unwrap_or("").split('.').filter_map(|n| n.parse().ok()).collect();
+        match (id.chars().next(), nums.as_slice()) {
+            (Some('j'), [c, i]) => match cats.get(*c).and_then(|cat| cat.items.get(*i).map(|it| (cat, it))) {
+                Some((cat, it)) => picked.push((it.clone(), cat.title.clone(), cat.browser)),
+                None => bad(),
+            },
+            (Some('d'), [g, i]) if dups.get(*g).is_some_and(|x| *i < x.files.len()) => dup_picks.push((*g, *i)),
+            (Some('w'), [i]) if photos.is_some_and(|r| *i < r.bad.len()) => photo_picks.push((None, *i)),
+            (Some('s'), [g, i]) if photos.is_some_and(|r| r.similar.get(*g).is_some_and(|x| *i < x.len())) => photo_picks.push((Some(*g), *i)),
+            _ => bad(),
+        }
+    }
+    dup_picks.sort();
+    dup_picks.dedup();
+    for (g, grp) in dups.iter().enumerate() {
+        let mine: Vec<usize> = dup_picks.iter().filter(|x| x.0 == g).map(|x| x.1).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        if mine.len() >= grp.files.len() {
+            refused.push(json!({ "group": format!("d{g}"), "reason": "that would remove every copy: at least one is always kept" }));
+            continue;
+        }
+        for i in mine {
+            let c = &grp.files[i];
+            picked.push((clean::Item { path: c.path.clone(), size: grp.size, selected: true, ..Default::default() }, "Duplicates".into(), false));
+        }
+    }
+    photo_picks.sort();
+    photo_picks.dedup();
+    if let Some(r) = photos {
+        for (g, i) in &photo_picks {
+            let ph = match g {
+                Some(g) => {
+                    if photo_picks.iter().filter(|x| x.0 == Some(*g)).count() >= r.similar[*g].len() {
+                        refused.push(json!({ "id": format!("s{g}.{i}"), "reason": "that would remove every photo of the group: at least one is always kept" }));
+                        continue;
+                    }
+                    &r.similar[*g][*i]
+                }
+                None => &r.bad[*i],
+            };
+            if ph.library_id.is_some() {
+                refused.push(json!({ "id": format!("{}{i}", g.map_or("w".to_string(), |g| format!("s{g}."))), "reason": "in the Photos library: remove it in the Claybroom window" }));
+                continue;
+            }
+            picked.push((clean::Item { path: ph.path.clone(), size: ph.size, selected: true, ..Default::default() }, "Photos".into(), false));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut entries = vec![];
+    for (mut item, title, browser) in picked {
+        if !seen.insert(item.path.clone()) {
+            continue;
+        }
+        let Some(tier) = tier(&title, &item.path) else {
+            refused.push(json!({ "category": slug(&title), "reason": "never cleaned by AI tools: the person can do it in the Claybroom window" }));
+            continue;
+        };
+        let Ok(m) = fs::symlink_metadata(&item.path) else { continue };
+        let Some(root) = item.path.parent().and_then(|p| p.canonicalize().ok()) else { continue };
+        if m.file_type().is_symlink() || clean::protected(&item.path) || denied(&item.path) {
+            refused.push(json!({ "category": slug(&title), "reason": "a link or a protected folder" }));
+            continue;
+        }
+        item.selected = true;
+        entries.push(Entry { item, title, browser, tier, root, is_dir: m.is_dir(), mtime: m.modified().ok() });
+    }
+    refused.dedup();
+    refused.truncate(50);
+    Ok((entries, refused))
+}
+
+/// Is the item still what was planned? Junk changes all the time, so only personal items must be untouched.
+fn still_ok(e: &Entry) -> Result<(), &'static str> {
+    let m = fs::symlink_metadata(&e.item.path).map_err(|_| "gone already")?;
+    if m.file_type().is_symlink() || m.is_dir() != e.is_dir {
+        return Err("changed into something else");
+    }
+    if e.item.path.parent().and_then(|p| p.canonicalize().ok()).as_deref() != Some(e.root.as_path()) {
+        return Err("its folder moved");
+    }
+    if clean::protected(&e.item.path) || denied(&e.item.path) {
+        return Err("a protected folder");
+    }
+    if e.tier != Tier::Junk && m.modified().ok() != e.mtime {
+        return Err("changed since the plan");
+    }
+    Ok(())
+}
+
+fn commit(plan: Plan, s: &clean::Settings, how: &str, client: &str, plan_id: &str) -> Value {
+    let p = clean::Progress::default();
+    let mut skipped: Vec<Value> = vec![];
+    let mut ok: Vec<Entry> = vec![];
+    for e in plan.entries {
+        match still_ok(&e) {
+            Ok(()) => ok.push(e),
+            Err(why) => skipped.push(json!({ "category": slug(&e.title), "reason": why })),
+        }
+    }
+    // Rebuild categories of what's left; Trash-bound personal files are forced to the Trash.
+    let mut cats: Vec<clean::Category> = vec![];
+    for e in &ok {
+        let to_trash = e.to_trash();
+        match cats.iter_mut().find(|c| c.title == e.title) {
+            Some(c) => c.items.push(e.item.clone()),
+            None => cats.push(clean::Category { title: e.title.clone(), tip: "", items: vec![e.item.clone()], to_trash, open: false, browser: e.browser }),
+        }
+    }
+    let (cats, closed) = clean::without_running(&cats);
+    let r = clean::clean_categories_with(&cats, &p, &schedule::browser_opts(s));
+    let t = schedule::now();
+    let log: Vec<(u64, String, u64, u64)> = r.by_cat.iter().filter(|c| c.3 > 0).map(|(title, browser, b, n)| (t, crate::stat_key(title, *browser).to_string(), *b, *n as u64)).collect();
+    schedule::append_log("mcp-log.json", log);
+    audit(t, client, plan_id, how, &cats, &r);
+    json!({
+        "freed_bytes": r.freed, "freed": clean::fmt_size(r.freed), "removed": r.removed, "failed": r.failed,
+        "moved_to_trash": cats.iter().filter(|c| c.to_trash).map(|c| c.items.len()).sum::<usize>(),
+        "skipped": skipped, "skipped_running_browsers": closed,
+        "needs_admin": r.needs_admin.len(), "notes": r.notes,
+    })
+}
+
+/// One line per commit, then one per item, in `<config>/claybroom/mcp-audit.jsonl`. Never leaves the computer.
+fn audit(t: u64, client: &str, plan_id: &str, how: &str, cats: &[clean::Category], r: &clean::CleanReport) {
+    let _ = fs::create_dir_all(schedule::dir());
+    let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(schedule::dir().join("mcp-audit.jsonl")) else { return };
+    let head = json!({ "time": t, "client": text(client, 80), "plan": plan_id, "confirmed_by": how, "freed": r.freed, "removed": r.removed, "failed": r.failed });
+    let _ = writeln!(f, "{head}");
+    for c in cats {
+        for i in &c.items {
+            let how = if c.to_trash { "trash" } else { "delete" };
+            let _ = writeln!(f, "{}", json!({ "plan": plan_id, "path": i.path.to_string_lossy(), "bytes": i.size, "how": how }));
+        }
+    }
+}
+
+/// The confirmation text, built here from sizes and sanitised names, never from what the model sent.
+fn prompt_text(entries: &[Entry], place: impl Fn(&Path) -> Option<String>) -> String {
+    let sum = |f: &dyn Fn(&Entry) -> bool| {
+        let v: Vec<&Entry> = entries.iter().filter(|e| f(e)).collect();
+        (v.len(), v.iter().map(|e| e.item.size).sum::<u64>())
+    };
+    let mut lines = vec!["An AI tool asks Claybroom to clean:".to_string()];
+    for (label, (n, b)) in [
+        ("move to the Trash", sum(&|e| e.to_trash())),
+        ("empty from the Trash (for good)", sum(&|e| e.tier == Tier::EmptyTrash)),
+        ("delete browser history or cookies", sum(&|e| e.browser && e.tier == Tier::Personal)),
+        ("delete junk (rebuilt by apps)", sum(&|e| e.tier == Tier::Junk)),
+    ] {
+        if n > 0 {
+            lines.push(format!("• {label}: {n} item(s), {}", clean::fmt_size(b)));
+        }
+    }
+    let mut big: Vec<&Entry> = entries.iter().collect();
+    big.sort_by(|a, b| b.item.size.cmp(&a.item.size));
+    for e in big.iter().take(5) {
+        if let Some(where_) = place(&e.item.path) {
+            lines.push(format!("  {} ({})", text(&where_, 100), clean::fmt_size(e.item.size)));
+        }
+    }
+    lines.join("\n")
+}
+
+/// Only one clean at a time across MCP servers (`clean.lock` next to settings.json).
+/// ponytail: the GUI and the scheduled job don't take it yet; a race there only miscounts failures.
+struct Lock(PathBuf);
+
+impl Lock {
+    fn take() -> Option<Lock> {
+        let path = schedule::dir().join("clean.lock");
+        let _ = fs::create_dir_all(schedule::dir());
+        let stale = fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default().as_secs() > LOCK_STALE_SECS);
+        if stale {
+            let _ = fs::remove_file(&path);
+        }
+        let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&path).ok()?;
+        let _ = write!(f, "{}", std::process::id());
+        Some(Lock(path))
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_category_has_a_deliberate_tier() {
+        let p = Path::new("/x/y");
+        for t in ["App caches", "Log Files", "Developer leftovers", "Web cache", "Junk on external drives"] {
+            assert_eq!(tier(t, p), Some(Tier::Junk), "{t}");
+        }
+        for t in ["Downloads", "Large Files", "Browsing history", "Cookies", "Duplicates", "Photos"] {
+            assert_eq!(tier(t, p), Some(Tier::Personal), "{t}");
+        }
+        assert_eq!(tier("Trash", p), Some(Tier::EmptyTrash));
+        assert_eq!(tier("Junk on external drives", Path::new("/Volumes/USB/.Trashes/501/a")), Some(Tier::EmptyTrash));
+        for t in [clean::AUTOFILL, clean::PASSWORDS, "Something new", "Caches"] {
+            assert_eq!(tier(t, p), None, "{t} must never be cleaned over MCP");
+        }
+    }
+
+    #[test]
+    fn whole_personal_folders_are_denied() {
+        let h = clean::home();
+        assert!(denied(&h));
+        assert!(denied(&h.join("Documents")));
+        assert!(denied(Path::new("/Applications")));
+        assert!(denied(Path::new("/Volumes/USB")));
+        assert!(!denied(&h.join("Documents/old.zip")));
+        assert!(!denied(&h.join("Library/Caches/com.example")));
+    }
+
+    #[test]
+    fn a_planned_item_swapped_for_a_link_is_refused() {
+        let root = std::env::temp_dir().join(format!("claybroom-mcp-clean-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let f = root.join("old.zip");
+        fs::write(&f, [0u8; 10]).unwrap();
+        let m = fs::symlink_metadata(&f).unwrap();
+        let e = Entry {
+            item: clean::Item { path: f.clone(), size: 10, ..Default::default() },
+            title: "Downloads".into(),
+            browser: false,
+            tier: Tier::Personal,
+            root: root.canonicalize().unwrap(),
+            is_dir: false,
+            mtime: m.modified().ok(),
+        };
+        assert_eq!(still_ok(&e), Ok(()));
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&f, [1u8; 12]).unwrap();
+        assert_eq!(still_ok(&e), Err("changed since the plan"));
+        fs::remove_file(&f).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc/hosts", &f).unwrap();
+            assert_eq!(still_ok(&e), Err("changed into something else"));
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+}

@@ -52,9 +52,10 @@ fn an_ai_tool_can_scan_and_read_results() {
 
     let tools = ask(2, "tools/list", json!({}));
     let tools = tools["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 10);
-    for t in tools {
-        assert_eq!(t["annotations"]["readOnlyHint"], true, "{} must be read-only in phase 1", t["name"]);
+    // The cleaning tools exist only in an `mcp-clean` build.
+    assert_eq!(tools.len(), if cfg!(feature = "mcp-clean") { 13 } else { 10 });
+    for t in tools.iter().filter(|t| !["commit_clean", "cancel_plan"].contains(&t["name"].as_str().unwrap())) {
+        assert_eq!(t["annotations"]["readOnlyHint"], true, "{} must be read-only", t["name"]);
     }
 
     let call = |r: Value| -> Value {

@@ -908,6 +908,12 @@ impl Sweep {
                 ui.add_space(6.0);
                 let menu = if cfg!(target_os = "macos") { "Finder's right-click menu (Quick Actions)" } else if cfg!(windows) { "File Explorer's right-click menu" } else { "GNOME Files' right-click menu (Scripts)" };
                 kit::tick(ui, &mut s.folder_action, format!("Add \"{}\" to {menu}", crate::shell::FOLDER_ACTION));
+                #[cfg(feature = "mcp-clean")]
+                {
+                    ui.add_space(6.0);
+                    kit::tick(ui, &mut s.mcp_clean, "Let AI tools clean junk (claybroom --mcp)");
+                    ui.label(muted("Caches, logs and developer leftovers only. Personal files, the Trash and browser data still need your \"yes\" in the AI tool each time; passwords, apps and startup items are never cleaned by AI tools."));
+                }
                 // Appearance: the warm look, following the system's light/dark or fixed.
                 section(ui, "Appearance");
                 ui.horizontal(|ui| {

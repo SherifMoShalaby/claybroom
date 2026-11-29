@@ -120,6 +120,9 @@ pub struct Settings {
     pub tray: bool,
     /// "Find duplicates with Claybroom" on folders' right-click menu.
     pub folder_action: bool,
+    /// Settings › General: let AI tools clean over MCP (`claybroom --mcp`). Off by default, and
+    /// no MCP tool can turn it on. Personal files still need a "yes" each time.
+    pub mcp_clean: bool,
 }
 
 pub const TRASH_DAYS: [u64; 5] = [1, 3, 7, 14, 30];
@@ -158,6 +161,7 @@ impl Default for Settings {
             check_updates: false,
             tray: true,
             folder_action: true,
+            mcp_clean: false,
         }
     }
 }
@@ -1192,7 +1196,7 @@ pub fn scan_duplicates(folders: &[PathBuf], s: &Settings, p: &Progress) -> Vec<D
 
 // ---------- removing ----------
 
-fn remove_path(path: &Path, to_trash: bool, r: &mut CleanReport) {
+pub(crate) fn remove_path(path: &Path, to_trash: bool, r: &mut CleanReport) {
     if protected(path) {
         r.failed += 1;
         return;

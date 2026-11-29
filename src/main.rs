@@ -12,6 +12,8 @@ mod illus;
 mod mechanics;
 #[cfg(feature = "mcp")]
 mod mcp;
+#[cfg(feature = "mcp-clean")]
+mod mcp_clean;
 mod panel;
 mod tray;
 mod update;
@@ -190,7 +192,7 @@ fn now_secs() -> u64 {
 }
 
 /// Which Statistics row a cleaned category counts towards.
-fn stat_key(title: &str, browser: bool) -> &'static str {
+pub(crate) fn stat_key(title: &str, browser: bool) -> &'static str {
     let t = title.to_lowercase();
     match () {
         _ if browser && t.contains("cookies") => "Cookies",

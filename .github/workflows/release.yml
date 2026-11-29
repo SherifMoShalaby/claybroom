@@ -35,6 +35,9 @@ jobs:
       - name: Tests (includes the rules check against mechanics.json)
         run: cargo test
 
+      - name: Tests of the MCP cleaning tools (not shipped yet)
+        run: cargo test --features mcp-clean
+
       - name: Windows .exe
         if: matrix.name == 'windows'
         shell: bash
