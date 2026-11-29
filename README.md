@@ -143,7 +143,7 @@ Claybroom can answer questions from AI tools like Claude Code, Claude Desktop, C
 claude mcp add --transport stdio --scope user claybroom -- /Applications/Claybroom.app/Contents/MacOS/claybroom --mcp
 ```
 
-For Claude Desktop, Codex or Cursor, point the tool at the same command: `claybroom --mcp`.
+For Claude Desktop, Codex or Cursor, point the tool at the same command: `claybroom --mcp`. An AI tool can narrow a duplicate or large-file scan to folders inside your home folder, never outside it.
 
 - **Privacy:** by default the AI sees file names and `~/`-relative locations. Add `--privacy minimal` for sizes and counts only, or `--privacy full` for absolute paths. Whatever it sees goes to the AI tool's model.
 - **macOS:** the scan runs with the AI tool's permissions, so without Full Disk Access for that tool (Terminal, Claude…), the Trash, Mail downloads and some browser data stay hidden. Claybroom says so in its results.

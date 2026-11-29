@@ -649,8 +649,10 @@ Built behind the off-by-default Cargo feature `mcp-clean` (`src/mcp_clean.rs`, `
 - `plan_clean`, `commit_clean`, `cancel_plan`; item ids in every `list_*` result; `scan_start` takes `folders` (inside home only, canonicalised).
 - Settings › General › "Let AI tools clean junk" (`Settings::mcp_clean`, off). It is re-read at every commit; off means no commit at all.
 - Tiers are default-deny by exact title (§4.4). T1 junk needs only the switch; T2 and Trash emptying need an accepted legacy elicitation every time, and every other outcome (decline, cancel, timeout, no capability, `2026-07-28` client) removes nothing.
-- Personal files are forced to the Trash; one copy of every duplicate or look-alike group is always kept; Photos-library photos are refused.
+- Personal files are forced to the Trash; one copy of every duplicate or look-alike group is always kept, re-checked at commit so two plans can't take every copy; Photos-library photos are refused.
 - Revalidation at commit (link, type, folder, protected and denied roots, mtime for personal items), `without_running` again, limits, one commit per 30 s, `clean.lock`, `mcp-audit.jsonl`, and `mcp-log.json` for Statistics.
+
+Tests: `tests/mcp_clean.rs` covers a "no", an unticked "yes", the switch off, single-use plans, a client without prompts, and a confirmed clean; the Trash move of a confirmed personal file is tested on Linux only. On macOS the `trash` crate asks Finder (`osascript`, output captured), so it may need Automation permission for the AI tool: **unverified**.
 
 Not built yet: MRTR (`2026-07-28` clients can't confirm personal items), `open_in_claybroom`, the GUI and scheduled job taking `clean.lock`, periodic Statistics ingest while the GUI runs, `photos::clean` through `remove_path`, the mechanics rows (added when the feature ships). The three ship gates in Decisions are all still open.
 

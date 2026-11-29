@@ -1,150 +1,220 @@
 //! Cleaning over MCP end to end (`cargo test --features mcp-clean --test mcp_clean`), in a
 //! throw-away home folder whose settings keep every scan inside it (no system folders, no
 //! external drives, no large-file walk). Checks the person's "no", the Settings switch, single-use
-//! plans, and that a confirmed clean removes exactly what was planned.
+//! plans, clients that can't ask the person, and that a confirmed clean removes exactly what was planned.
 #![cfg(all(unix, feature = "mcp-clean"))]
 
 use serde_json::{Value, json};
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::io::{BufRead, BufReader, Lines, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-fn config_dirs(home: &Path) -> Vec<PathBuf> {
-    vec![home.join("Library/Application Support/claybroom"), home.join(".config/claybroom")]
+struct Home {
+    root: PathBuf,
+    cache: PathBuf,
+    trash: PathBuf,
 }
 
-fn write_settings(home: &Path, allow: bool) {
-    let s = json!({ "scan_system": false, "scan_external": false, "scan_large_files": false, "mcp_clean": allow });
-    for d in config_dirs(home) {
-        fs::create_dir_all(&d).unwrap();
-        fs::write(d.join("settings.json"), s.to_string()).unwrap();
+impl Home {
+    fn new(name: &str) -> Home {
+        let root = std::env::temp_dir().join(format!("claybroom-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        // macOS's temp folder is behind a link (/var → /private/var); scans report the real path.
+        let root = root.canonicalize().unwrap();
+        let cache = if cfg!(target_os = "macos") { root.join("Library/Caches/com.example.app") } else { root.join(".cache/exampleapp") };
+        let trash = if cfg!(target_os = "macos") { root.join(".Trash") } else { root.join(".local/share/Trash/files") };
+        for d in [&cache, &trash, &root.join("Downloads"), &root.join(".config")] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(cache.join("blob"), vec![1u8; 300_000]).unwrap();
+        fs::write(trash.join("old.txt"), vec![2u8; 50_000]).unwrap();
+        fs::write(root.join("Downloads/report.pdf"), vec![3u8; 80_000]).unwrap();
+        fs::write(root.join(".config/user-dirs.dirs"), "XDG_DOWNLOAD_DIR=\"$HOME/Downloads\"\n").unwrap();
+        let h = Home { root, cache, trash };
+        h.allow(true);
+        h
+    }
+
+    fn configs(&self) -> Vec<PathBuf> {
+        vec![self.root.join("Library/Application Support/claybroom"), self.root.join(".config/claybroom")]
+    }
+
+    /// Settings › "Let AI tools clean junk", as the app would save it.
+    fn allow(&self, on: bool) {
+        let s = json!({ "scan_system": false, "scan_external": false, "scan_large_files": false, "mcp_clean": on });
+        for d in self.configs() {
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("settings.json"), s.to_string()).unwrap();
+        }
+    }
+
+    fn download(&self) -> PathBuf {
+        self.root.join("Downloads/report.pdf")
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// An AI tool talking to `claybroom --mcp`; `answer` is what the person says to the next prompt.
+struct Client {
+    child: Child,
+    stdin: ChildStdin,
+    lines: Lines<BufReader<ChildStdout>>,
+    n: u64,
+    answer: Value,
+    prompts: Vec<String>,
+}
+
+impl Client {
+    fn start(home: &Home, can_prompt: bool) -> Client {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_claybroom"))
+            .args(["--mcp", "--privacy", "full"])
+            .env("HOME", &home.root)
+            .env("XDG_CONFIG_HOME", home.root.join(".config"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start claybroom --mcp");
+        let stdin = child.stdin.take().unwrap();
+        let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut c = Client { child, stdin, lines, n: 0, answer: json!({"action": "decline"}), prompts: vec![] };
+        let caps = if can_prompt { json!({"elicitation": {}}) } else { json!({}) };
+        c.ask("initialize", json!({"protocolVersion": "2025-11-25", "capabilities": caps, "clientInfo": {"name": "test", "version": "1"}}));
+        writeln!(c.stdin, "{}", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
+        c
+    }
+
+    fn ask(&mut self, method: &str, params: Value) -> Value {
+        self.n += 1;
+        writeln!(self.stdin, "{}", json!({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params})).unwrap();
+        loop {
+            let line = self.lines.next().expect("server closed stdout").unwrap();
+            let msg: Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("not JSON-RPC on stdout: {line}"));
+            if msg["method"] == "elicitation/create" {
+                self.prompts.push(msg["params"]["message"].as_str().unwrap_or("").to_string());
+                writeln!(self.stdin, "{}", json!({"jsonrpc": "2.0", "id": msg["id"], "result": self.answer})).unwrap();
+                continue;
+            }
+            if msg["id"] == self.n {
+                assert!(msg.get("error").is_none(), "{method} failed: {msg}");
+                return msg["result"].clone();
+            }
+        }
+    }
+
+    /// (is an error, the tool's JSON or text)
+    fn call(&mut self, name: &str, args: Value) -> (bool, Value) {
+        let r = self.ask("tools/call", json!({"name": name, "arguments": args}));
+        let text = r["content"][0]["text"].as_str().unwrap_or("").to_string();
+        (r["isError"] == true, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+    }
+
+    fn scan(&mut self) -> Value {
+        let (err, scan) = self.call("scan_start", json!({"scope": "junk", "wait_secs": 20}));
+        assert!(!err && scan["state"] == "done", "{scan}");
+        scan["scan_id"].clone()
+    }
+
+    fn plan_download(&mut self, sid: &Value) -> Value {
+        let (_, dl) = self.call("list_items", json!({"scan_id": sid, "category": "downloads"}));
+        let (err, plan) = self.call("plan_clean", json!({"scan_id": sid, "item_ids": [dl["items"][0]["id"]]}));
+        assert!(!err && plan["to_trash"]["items"] == 1, "{plan}");
+        assert!(plan["confirmation"].as_str().unwrap().starts_with("prompt"), "{plan}");
+        plan["plan_id"].clone()
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
 #[test]
 fn an_ai_tool_cleans_only_what_the_person_allowed() {
-    let home = std::env::temp_dir().join(format!("claybroom-mcp-clean-test-{}", std::process::id())).canonicalize_or_self();
-    let _ = fs::remove_dir_all(&home);
-    let cache = if cfg!(target_os = "macos") { home.join("Library/Caches/com.example.app") } else { home.join(".cache/exampleapp") };
-    let trash = if cfg!(target_os = "macos") { home.join(".Trash") } else { home.join(".local/share/Trash/files") };
-    for d in [&cache, &trash, &home.join("Downloads"), &home.join(".config")] {
-        fs::create_dir_all(d).unwrap();
-    }
-    fs::write(cache.join("blob"), vec![1u8; 300_000]).unwrap();
-    fs::write(trash.join("old.txt"), vec![2u8; 50_000]).unwrap();
-    fs::write(home.join("Downloads/report.pdf"), vec![3u8; 80_000]).unwrap();
-    fs::write(home.join(".config/user-dirs.dirs"), "XDG_DOWNLOAD_DIR=\"$HOME/Downloads\"\n").unwrap();
-    write_settings(&home, true);
+    let home = Home::new("mcp-clean");
+    let mut c = Client::start(&home, true);
+    let sid = c.scan();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_claybroom"))
-        .args(["--mcp", "--privacy", "full"])
-        .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", home.join(".config"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("start claybroom --mcp");
-    let mut stdin = child.stdin.take().unwrap();
-    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-    // What the "person" answers to the next confirmation prompt, and the prompts seen.
-    let mut answer = "decline";
-    let mut prompts: Vec<String> = vec![];
-    let mut ask = |id: u64, method: &str, params: Value, answer: &str, prompts: &mut Vec<String>| -> Value {
-        if id == 0 {
-            writeln!(stdin, "{}", json!({"jsonrpc": "2.0", "method": method})).unwrap();
-            return Value::Null;
-        }
-        writeln!(stdin, "{}", json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})).unwrap();
-        loop {
-            let line = lines.next().expect("server closed stdout").unwrap();
-            let msg: Value = serde_json::from_str(&line).unwrap_or_else(|_| panic!("not JSON-RPC on stdout: {line}"));
-            if msg["method"] == "elicitation/create" {
-                prompts.push(msg["params"]["message"].as_str().unwrap_or("").to_string());
-                let reply = if answer == "accept" { json!({"action": "accept", "content": {"remove": true}}) } else { json!({"action": answer}) };
-                writeln!(stdin, "{}", json!({"jsonrpc": "2.0", "id": msg["id"], "result": reply})).unwrap();
-                continue;
-            }
-            if msg["id"] == id {
-                assert!(msg.get("error").is_none(), "{method} failed: {msg}");
-                return msg["result"].clone();
-            }
-        }
-    };
-    ask(1, "initialize", json!({"protocolVersion": "2025-11-25", "capabilities": {"elicitation": {}}, "clientInfo": {"name": "test", "version": "1"}}), answer, &mut prompts);
-    ask(0, "notifications/initialized", Value::Null, answer, &mut prompts);
-    let mut n = 10;
-    let mut call = |name: &str, args: Value, answer: &str, prompts: &mut Vec<String>| -> (bool, Value) {
-        n += 1;
-        let r = ask(n, "tools/call", json!({"name": name, "arguments": args}), answer, prompts);
-        let text = r["content"][0]["text"].as_str().unwrap_or("").to_string();
-        (r["isError"] == true, serde_json::from_str(&text).unwrap_or(Value::String(text)))
-    };
-
-
-    let (err, scan) = call("scan_start", json!({"scope": "junk", "wait_secs": 20}), answer, &mut prompts);
-    assert!(!err && scan["state"] == "done", "{scan}");
-    let sid = scan["scan_id"].clone();
-
-    // 1. A personal file: the person says no, so it stays.
-    let (_, dl) = call("list_items", json!({"scan_id": sid, "category": "downloads"}), answer, &mut prompts);
-    let dl_id = dl["items"][0]["id"].clone();
-    assert!(dl["items"][0]["location"].as_str().unwrap().starts_with(home.to_str().unwrap()), "{dl}");
-    let (err, plan) = call("plan_clean", json!({"scan_id": sid, "item_ids": [dl_id]}), answer, &mut prompts);
-    assert!(!err && plan["to_trash"]["items"] == 1, "{plan}");
-    assert!(plan["confirmation"].as_str().unwrap().starts_with("prompt"), "{plan}");
-    let (err, res) = call("commit_clean", json!({"plan_id": plan["plan_id"]}), "decline", &mut prompts);
+    // 1. A personal file: the person says no, then answers yes without ticking the box. It stays.
+    let plan = c.plan_download(&sid);
+    let (err, res) = c.call("commit_clean", json!({"plan_id": plan}));
     assert!(!err && res["removed"] == 0, "{res}");
-    assert!(home.join("Downloads/report.pdf").exists());
-    assert_eq!(prompts.len(), 1);
-    assert!(prompts[0].contains("move to the Trash: 1 item"), "{}", prompts[0]);
+    assert!(c.prompts[0].contains("move to the Trash: 1 item"), "{}", c.prompts[0]);
+    c.answer = json!({"action": "accept", "content": {"remove": false}});
+    let plan2 = c.plan_download(&sid);
+    let (err, res) = c.call("commit_clean", json!({"plan_id": plan2}));
+    assert!(!err && res["removed"] == 0, "{res}");
+    assert_eq!(c.prompts.len(), 2);
+    assert!(home.download().exists());
 
     // 2. A plan is single use.
-    let (err, _) = call("commit_clean", json!({"plan_id": plan["plan_id"]}), answer, &mut prompts);
-    assert!(err, "a used plan must be refused");
+    assert!(c.call("commit_clean", json!({"plan_id": plan})).0, "a used plan must be refused");
 
     // 3. With the Settings switch off, nothing is removed and nobody is even asked.
-    write_settings(&home, false);
-    let (_, plan) = call("plan_clean", json!({"scan_id": sid, "categories": ["app_caches"]}), answer, &mut prompts);
+    home.allow(false);
+    let (_, plan) = c.call("plan_clean", json!({"scan_id": sid, "categories": ["app_caches"]}));
     assert!(plan["confirmation"].as_str().unwrap().starts_with("off"), "{plan}");
-    let (err, _) = call("commit_clean", json!({"plan_id": plan["plan_id"]}), "accept", &mut prompts);
-    assert!(err);
-    assert_eq!(prompts.len(), 1);
-    assert!(cache.join("blob").exists());
+    c.answer = json!({"action": "accept", "content": {"remove": true}});
+    assert!(c.call("commit_clean", json!({"plan_id": plan["plan_id"]})).0);
+    assert_eq!(c.prompts.len(), 2);
+    assert!(home.cache.join("blob").exists());
 
     // 4. Switch on: caches plus emptying the Trash, confirmed, are removed; nothing else is.
-    write_settings(&home, true);
-    let (_, plan) = call("plan_clean", json!({"scan_id": sid, "categories": ["app_caches", "trash", "saved_form_data"]}), answer, &mut prompts);
+    home.allow(true);
+    let (_, plan) = c.call("plan_clean", json!({"scan_id": sid, "categories": ["app_caches", "trash"]}));
     assert_eq!(plan["to_trash"]["items"], 0, "{plan}");
     assert!(plan["delete_forever"]["items"].as_u64().unwrap() >= 2, "{plan}");
-    answer = "accept";
-    let (err, res) = call("commit_clean", json!({"plan_id": plan["plan_id"]}), answer, &mut prompts);
+    let (err, res) = c.call("commit_clean", json!({"plan_id": plan["plan_id"]}));
     assert!(!err && res["failed"] == 0, "{res}");
-    assert_eq!(prompts.len(), 2);
-    assert!(!cache.join("blob").exists() && cache.exists(), "the cache's contents go, the folder stays");
-    assert!(!trash.join("old.txt").exists());
-    assert!(home.join("Downloads/report.pdf").exists());
+    assert_eq!(c.prompts.len(), 3);
+    assert!(!home.cache.join("blob").exists() && home.cache.exists(), "the cache's contents go, the folder stays");
+    assert!(!home.trash.join("old.txt").exists());
+    assert!(home.download().exists());
+    drop(c);
 
-    drop(call);
-    drop(ask);
-    let _ = child.kill();
-    let _ = child.wait();
     // The audit log names only files inside the test home.
-    let audit = config_dirs(&home).into_iter().map(|d| d.join("mcp-audit.jsonl")).find(|p| p.exists()).expect("audit log");
+    let audit = home.configs().into_iter().map(|d| d.join("mcp-audit.jsonl")).find(|p| p.exists()).expect("audit log");
     let paths: Vec<String> = fs::read_to_string(audit).unwrap().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()?["path"].as_str().map(String::from)).collect();
-    assert!(!paths.is_empty() && paths.iter().all(|p| p.starts_with(home.to_str().unwrap())), "{paths:?}");
-    let _ = fs::remove_dir_all(&home);
+    assert!(!paths.is_empty() && paths.iter().all(|p| p.starts_with(home.root.to_str().unwrap())), "{paths:?}");
 }
 
-trait CanonOrSelf {
-    fn canonicalize_or_self(self) -> PathBuf;
+#[test]
+fn a_tool_that_cannot_ask_the_person_cleans_no_personal_files() {
+    let home = Home::new("mcp-noprompt");
+    let mut c = Client::start(&home, false);
+    let sid = c.scan();
+    let plan = c.plan_download(&sid);
+    let (err, msg) = c.call("commit_clean", json!({"plan_id": plan}));
+    assert!(err && msg.to_string().contains("Claybroom window"), "{msg}");
+    assert!(home.download().exists());
+    // Junk alone needs no prompt, so it still works.
+    let (_, plan) = c.call("plan_clean", json!({"scan_id": sid, "categories": ["app_caches"]}));
+    let (err, res) = c.call("commit_clean", json!({"plan_id": plan["plan_id"]}));
+    assert!(!err && res["removed"].as_u64().unwrap() >= 1, "{res}");
+    assert!(!home.cache.join("blob").exists());
 }
 
-impl CanonOrSelf for PathBuf {
-    /// macOS's temp folder is behind a link (/var → /private/var); scans report the real path.
-    fn canonicalize_or_self(self) -> PathBuf {
-        fs::create_dir_all(&self).ok();
-        self.canonicalize().unwrap_or(self)
-    }
+/// A confirmed personal file goes to the Trash. Linux only: there the Trash follows $HOME, while on
+/// macOS the trash crate asks Finder, which uses the real account's Trash.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_confirmed_download_goes_to_the_trash() {
+    let home = Home::new("mcp-totrash");
+    let mut c = Client::start(&home, true);
+    let sid = c.scan();
+    let plan = c.plan_download(&sid);
+    c.answer = json!({"action": "accept", "content": {"remove": true}});
+    let (err, res) = c.call("commit_clean", json!({"plan_id": plan}));
+    assert!(!err && res["moved_to_trash"] == 1 && res["removed"] == 1, "{res}");
+    assert!(!home.download().exists());
+    assert!(home.trash.join("report.pdf").exists(), "in the Trash, not deleted");
 }

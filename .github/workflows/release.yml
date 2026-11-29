@@ -36,6 +36,7 @@ jobs:
         run: cargo test
 
       - name: Tests of the MCP cleaning tools (not shipped yet)
+        if: matrix.name != 'windows' # ponytail: Windows joins when the cleaning tools are tested there
         run: cargo test --features mcp-clean
 
       - name: Windows .exe

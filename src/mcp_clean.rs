@@ -77,6 +77,9 @@ struct Entry {
     root: PathBuf,
     is_dir: bool,
     mtime: Option<SystemTime>,
+    /// Duplicates and look-alike photos: the other copies. One must still exist at commit, so two
+    /// plans can't remove every copy between them.
+    keep: Vec<PathBuf>,
 }
 
 impl Entry {
@@ -132,13 +135,7 @@ impl Server {
         if entries.is_empty() {
             return out(json!({ "plan_id": null, "message": "Nothing to clean in this selection.", "refused": refused }));
         }
-        if entries.iter().any(|e| e.tier == Tier::EmptyTrash) && entries.iter().any(Entry::to_trash) {
-            return Err("Emptying the Trash can't be in the same plan as files moved to the Trash: make two plans.".into());
-        }
-        let bytes: u64 = entries.iter().map(|e| e.item.size).sum();
-        if bytes > MAX_BYTES || entries.len() > MAX_ITEMS {
-            return Err(format!("Too much for one plan (limit {} and {MAX_ITEMS} items): select less, or use the Claybroom window.", clean::fmt_size(MAX_BYTES)));
-        }
+        allowed_together(&entries)?;
         let total = |f: &dyn Fn(&Entry) -> bool| {
             let v: Vec<&Entry> = entries.iter().filter(|e| f(e)).collect();
             json!({ "items": v.len(), "bytes": v.iter().map(|e| e.item.size).sum::<u64>(), "size": clean::fmt_size(v.iter().map(|e| e.item.size).sum()) })
@@ -206,6 +203,18 @@ impl Server {
     }
 }
 
+/// Plan-wide rules: never empty the Trash in the same clean that fills it, and stay under the limits.
+fn allowed_together(entries: &[Entry]) -> Result<(), String> {
+    if entries.iter().any(|e| e.tier == Tier::EmptyTrash) && entries.iter().any(Entry::to_trash) {
+        return Err("Emptying the Trash can't be in the same plan as files moved to the Trash: make two plans.".into());
+    }
+    let bytes: u64 = entries.iter().map(|e| e.item.size).sum();
+    if bytes > MAX_BYTES || entries.len() > MAX_ITEMS {
+        return Err(format!("Too much for one plan (limit {} and {MAX_ITEMS} items): select less, or use the Claybroom window.", clean::fmt_size(MAX_BYTES)));
+    }
+    Ok(())
+}
+
 fn confirmation(entries: &[Entry], allowed: bool) -> &'static str {
     match () {
         _ if !allowed => "off: the person must first turn on Claybroom › Settings › General › \"Let AI tools clean junk\"",
@@ -216,7 +225,7 @@ fn confirmation(entries: &[Entry], allowed: bool) -> &'static str {
 
 /// Resolve a selection into plan entries; refused ones come back with a reason.
 fn select(f: &Found, a: &PlanClean) -> Result<(Vec<Entry>, Vec<Value>), String> {
-    let mut picked: Vec<(clean::Item, String, bool)> = vec![];
+    let mut picked: Vec<(clean::Item, String, bool, Vec<PathBuf>)> = vec![];
     let mut refused: Vec<Value> = vec![];
     let cats = f.junk.as_deref().unwrap_or_default();
     for want in a.categories.iter().flatten() {
@@ -224,7 +233,7 @@ fn select(f: &Found, a: &PlanClean) -> Result<(Vec<Entry>, Vec<Value>), String> 
             refused.push(json!({ "category": text(want, 60), "reason": "unknown category in this scan" }));
             continue;
         };
-        picked.extend(c.items.iter().filter(|i| i.selected).map(|i| (i.clone(), c.title.clone(), c.browser)));
+        picked.extend(c.items.iter().filter(|i| i.selected).map(|i| (i.clone(), c.title.clone(), c.browser, vec![])));
     }
     let dups = f.dups.as_deref().unwrap_or_default();
     // (group, copy) of every duplicate picked, to make sure one copy of each group stays.
@@ -241,7 +250,7 @@ fn select(f: &Found, a: &PlanClean) -> Result<(Vec<Entry>, Vec<Value>), String> 
         let nums: Vec<usize> = id.get(1..).unwrap_or("").split('.').filter_map(|n| n.parse().ok()).collect();
         match (id.chars().next(), nums.as_slice()) {
             (Some('j'), [c, i]) => match cats.get(*c).and_then(|cat| cat.items.get(*i).map(|it| (cat, it))) {
-                Some((cat, it)) => picked.push((it.clone(), cat.title.clone(), cat.browser)),
+                Some((cat, it)) => picked.push((it.clone(), cat.title.clone(), cat.browser, vec![])),
                 None => bad(),
             },
             (Some('d'), [g, i]) if dups.get(*g).is_some_and(|x| *i < x.files.len()) => dup_picks.push((*g, *i)),
@@ -257,39 +266,43 @@ fn select(f: &Found, a: &PlanClean) -> Result<(Vec<Entry>, Vec<Value>), String> 
         if mine.is_empty() {
             continue;
         }
-        if mine.len() >= grp.files.len() {
+        // Copies left after this plan, counting only ones still on disk (an earlier clean may have taken some).
+        let keep: Vec<PathBuf> = grp.files.iter().enumerate().filter(|(i, c)| !mine.contains(i) && c.path.exists()).map(|(_, c)| c.path.clone()).collect();
+        if keep.is_empty() {
             refused.push(json!({ "group": format!("d{g}"), "reason": "that would remove every copy: at least one is always kept" }));
             continue;
         }
         for i in mine {
             let c = &grp.files[i];
-            picked.push((clean::Item { path: c.path.clone(), size: grp.size, selected: true, ..Default::default() }, "Duplicates".into(), false));
+            picked.push((clean::Item { path: c.path.clone(), size: grp.size, selected: true, ..Default::default() }, "Duplicates".into(), false, keep.clone()));
         }
     }
     photo_picks.sort();
     photo_picks.dedup();
     if let Some(r) = photos {
         for (g, i) in &photo_picks {
-            let ph = match g {
+            let (ph, keep) = match g {
                 Some(g) => {
-                    if photo_picks.iter().filter(|x| x.0 == Some(*g)).count() >= r.similar[*g].len() {
+                    let mine: Vec<usize> = photo_picks.iter().filter(|x| x.0 == Some(*g)).map(|x| x.1).collect();
+                    let keep: Vec<PathBuf> = r.similar[*g].iter().enumerate().filter(|(k, p)| !mine.contains(k) && p.path.exists()).map(|(_, p)| p.path.clone()).collect();
+                    if keep.is_empty() {
                         refused.push(json!({ "id": format!("s{g}.{i}"), "reason": "that would remove every photo of the group: at least one is always kept" }));
                         continue;
                     }
-                    &r.similar[*g][*i]
+                    (&r.similar[*g][*i], keep)
                 }
-                None => &r.bad[*i],
+                None => (&r.bad[*i], vec![]),
             };
             if ph.library_id.is_some() {
                 refused.push(json!({ "id": format!("{}{i}", g.map_or("w".to_string(), |g| format!("s{g}."))), "reason": "in the Photos library: remove it in the Claybroom window" }));
                 continue;
             }
-            picked.push((clean::Item { path: ph.path.clone(), size: ph.size, selected: true, ..Default::default() }, "Photos".into(), false));
+            picked.push((clean::Item { path: ph.path.clone(), size: ph.size, selected: true, ..Default::default() }, "Photos".into(), false, keep));
         }
     }
     let mut seen = std::collections::HashSet::new();
     let mut entries = vec![];
-    for (mut item, title, browser) in picked {
+    for (mut item, title, browser, keep) in picked {
         if !seen.insert(item.path.clone()) {
             continue;
         }
@@ -304,7 +317,7 @@ fn select(f: &Found, a: &PlanClean) -> Result<(Vec<Entry>, Vec<Value>), String> 
             continue;
         }
         item.selected = true;
-        entries.push(Entry { item, title, browser, tier, root, is_dir: m.is_dir(), mtime: m.modified().ok() });
+        entries.push(Entry { item, title, browser, tier, root, is_dir: m.is_dir(), mtime: m.modified().ok(), keep });
     }
     refused.dedup();
     refused.truncate(50);
@@ -325,6 +338,9 @@ fn still_ok(e: &Entry) -> Result<(), &'static str> {
     }
     if e.tier != Tier::Junk && m.modified().ok() != e.mtime {
         return Err("changed since the plan");
+    }
+    if !e.keep.is_empty() && !e.keep.iter().any(|k| k.exists()) {
+        return Err("no other copy is left");
     }
     Ok(())
 }
@@ -351,7 +367,11 @@ fn commit(plan: Plan, s: &clean::Settings, how: &str, client: &str, plan_id: &st
     let (cats, closed) = clean::without_running(&cats);
     let r = clean::clean_categories_with(&cats, &p, &schedule::browser_opts(s));
     let t = schedule::now();
-    let log: Vec<(u64, String, u64, u64)> = r.by_cat.iter().filter(|c| c.3 > 0).map(|(title, browser, b, n)| (t, crate::stat_key(title, *browser).to_string(), *b, *n as u64)).collect();
+    let log: Vec<(u64, String, u64, u64)> = r.by_cat.iter().filter(|c| c.3 > 0).map(|(title, browser, b, n)| {
+        // Duplicates and Photos have their own Statistics rows, as in the app.
+        let key = if matches!(title.as_str(), "Duplicates" | "Photos") { title.as_str() } else { crate::stat_key(title, *browser) };
+        (t, key.to_string(), *b, *n as u64)
+    }).collect();
     schedule::append_log("mcp-log.json", log);
     audit(t, client, plan_id, how, &cats, &r);
     json!({
@@ -459,6 +479,45 @@ mod tests {
     }
 
     #[test]
+    fn never_categories_and_last_copies_are_refused() {
+        let root = std::env::temp_dir().join(format!("claybroom-mcp-select-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let file = |n: &str| {
+            let p = root.join(n);
+            fs::write(&p, [7u8; 10]).unwrap();
+            p
+        };
+        let item = |p: PathBuf| clean::Item { path: p, size: 10, ..Default::default() };
+        let cat = |title: &str, items| clean::Category { title: title.into(), tip: "", items, to_trash: false, open: false, browser: false };
+        let copy = |p: PathBuf| clean::DupFile { path: p, modified: SystemTime::now(), selected: true };
+        let mut f = Found::default();
+        f.junk = Some(vec![cat(clean::PASSWORDS, vec![item(file("Login Data"))]), cat("Downloads", vec![item(file("a.zip"))]), cat("Trash", vec![item(file("old"))])]);
+        f.dups = Some(vec![clean::DupGroup { size: 10, kind: clean::Kind::Documents, files: vec![copy(file("x.pdf")), copy(file("x copy.pdf"))] }]);
+        let pick = |ids: &[&str], dups: bool| PlanClean { scan_id: String::new(), categories: None, item_ids: Some(ids.iter().map(|s| s.to_string()).collect()), suggested_duplicates: Some(dups) };
+
+        // Saved passwords, picked by id, are refused; so is removing both copies.
+        let (e, refused) = select(&f, &pick(&["j0.0", "d0.0", "d0.1"], false)).unwrap();
+        assert!(e.is_empty(), "nothing may be planned");
+        assert_eq!(refused.len(), 2, "{refused:?}");
+        // All suggested copies (both ticked here) are refused too.
+        assert!(select(&f, &pick(&[], true)).unwrap().0.is_empty());
+        // One copy is fine, until the other copy is gone.
+        let (e, _) = select(&f, &pick(&["d0.0"], false)).unwrap();
+        assert_eq!(e.len(), 1);
+        assert_eq!(still_ok(&e[0]), Ok(()));
+        fs::remove_file(root.join("x copy.pdf")).unwrap();
+        assert_eq!(still_ok(&e[0]), Err("no other copy is left"));
+        assert!(select(&f, &pick(&["d0.0"], false)).unwrap().0.is_empty(), "the last copy left can't be planned");
+        // Emptying the Trash and filling it don't go in one plan.
+        let (e, _) = select(&f, &pick(&["j1.0", "j2.0"], false)).unwrap();
+        assert_eq!(e.len(), 2);
+        assert!(allowed_together(&e).is_err());
+        assert!(allowed_together(&e[..1]).is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_planned_item_swapped_for_a_link_is_refused() {
         let root = std::env::temp_dir().join(format!("claybroom-mcp-clean-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -474,6 +533,7 @@ mod tests {
             root: root.canonicalize().unwrap(),
             is_dir: false,
             mtime: m.modified().ok(),
+            keep: vec![],
         };
         assert_eq!(still_ok(&e), Ok(()));
         std::thread::sleep(Duration::from_millis(20));
