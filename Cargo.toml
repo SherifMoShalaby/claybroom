@@ -40,6 +40,7 @@ winit = "0.30"
 plist = "1.10.4"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString"] }
+libc = "0.2" # getuid for the MCP broker; already in the tree via tokio
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -132,10 +132,11 @@ pub fn serve() {
     if std::fs::DirBuilder::new().mode(0o700).create(&dir).is_err() && !dir.is_dir() {
         return;
     }
-    // Only this user's folder, only this user's access: refuse a folder someone else made.
-    let Ok(meta) = std::fs::metadata(&dir) else { return };
-    let uid = meta.uid();
-    if meta.mode() & 0o077 != 0 {
+    // Only this user's folder, only this user's access: refuse a folder someone else made or opened up.
+    // SAFETY: getuid has no preconditions and can't fail.
+    let uid = unsafe { libc::getuid() };
+    let Ok(meta) = std::fs::symlink_metadata(&dir) else { return };
+    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
         return;
     }
     // Never take over a socket a running broker still answers.

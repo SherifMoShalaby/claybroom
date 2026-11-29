@@ -41,10 +41,10 @@ macOS checks privacy permissions against the app that started a process. `claybr
 
 1. **Pipe** (`pipe`, `src/mcp_broker.rs:87`). With the switch on, `--mcp` connects to `<config>/claybroom/broker/mcp.sock`. If nothing answers, it runs `open -n -g -a <its own Claybroom.app> --args --mcp-broker` (`launch`, `:63`) and waits up to 8 s. It then copies bytes between stdio and the socket. Any failure means serving in-process instead, decided before stdin is read.
 2. **Broker** (`serve`, `:125`). It returns unless the switch is on and the socket path is under 100 bytes, then:
-   - creates the socket folder with mode 0700 and refuses a folder with any group or other bits;
+   - creates the socket folder with mode 0700 and refuses it unless it is a real directory owned by the broker's own uid, with no group or other bits;
    - never replaces a socket that still answers;
    - takes itself out of the Dock;
-   - for each connection: checks the peer's uid, re-reads the switch, reads a one-line hello with the protocol version and privacy mode, then serves the same MCP server (`session`, `:186`);
+   - for each connection: checks that the peer's uid equals its own (`getuid()`), re-reads the switch, reads a one-line hello with the protocol version and privacy mode, then serves the same MCP server (`session`, `:187`);
    - exits after 10 idle minutes.
 3. **Test hook.** `CLAYBROOM_TEST_BROKER` starts the broker directly. It is compiled only into debug builds (`#[cfg(debug_assertions)]`, `:64`).
 
@@ -76,7 +76,7 @@ Verified on a Mac: with Full Disk Access granted to the app, a shell without it 
 
 We would like your judgement on these:
 
-1. **The broker takes the expected uid from the socket folder's owner** (`meta.uid()`, `src/mcp_broker.rs:137`), not from the process's own uid. A folder owned by someone else with mode 0700 would pass the mode check.
+1. *(Fixed before review.)* The broker used to take the expected uid from the socket folder's owner. It now uses its own `getuid()`. It refuses the folder unless it is a real directory (not a link) owned by that uid with no group or other bits, and accepts only peers with that uid.
 2. **The pipe trusts whatever answers on the socket.** A same-user process that binds `mcp.sock` first sees the AI tool's requests and can forge results. It can't remove anything the real broker wouldn't, but it can mislead the model.
 3. **There is a window between `still_ok` and the removal.**
    - `remove_path` relies on `fs::remove_dir_all`, which is hardened against link swaps in current Rust, and on `trash::delete`, which on macOS asks Finder through `osascript`.
