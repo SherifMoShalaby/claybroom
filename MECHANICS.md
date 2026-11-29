@@ -53,8 +53,8 @@ Size labels use decimal units (1 KB = 1000 bytes).
 ## Browsers
 
 Safari, Chrome, Firefox, Opera, Edge, Brave, Vivaldi. Categories: Cookies, Caches, Browsing
-history, Saved form data, Autofill passwords. Suggested: caches and history
-ticked, everything else unticked. A running browser is skipped and Claybroom says which ones to close.
+history, Saved form data, Autofill passwords. Suggested: caches ticked,
+everything else unticked (history, cookies, form data and passwords are yours to decide on). A running browser is skipped and Claybroom says which ones to close.
 
 Extras:
 * **Cookie allowlist** (with import from bookmarks): Chrome-family and Firefox cookie rows of other
@@ -105,9 +105,19 @@ decoder elsewhere.
 ## Super Clean
 
 One scan runs junk and browsers, duplicates, photos, unused apps and startup items at the same
-time. Results come in two lanes: **Safe to clean now** (junk, recommended selection) and **Your
-call** (duplicates, photos, apps, startup items, never ticked for you). Design notes:
-`docs/super-clean-options.md`.
+time. Results come in two lanes:
+
+* **Safe to clean now**: the recommended junk categories (caches, logs, developer leftovers, web
+  cache, external-drive helper files and the Trash), ticked for you.
+* **Your call**, never ticked for you: your own files and browser data (Downloads, large files,
+  browsing history, cookies, form data, passwords), extra duplicate copies (the newest is kept),
+  bad and look-alike photos, apps not opened for the period in Settings, and startup items that
+  can be turned off without an administrator (login items are left to the Startup screen).
+
+The headline shows what's safe to clean, and how much more there is to review. Before cleaning,
+the confirmation lists each outcome with its count: deleted for good, moved to the Trash, apps
+uninstalled with their leftovers, startup items turned off. Open browsers and apps are skipped.
+Design notes: `docs/super-clean-options.md`.
 
 ## Statistics
 

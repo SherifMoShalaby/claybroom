@@ -134,7 +134,7 @@
     {
       "name": "browser recommended selection",
       "group": "browser",
-      "value": "caches and history",
+      "value": "caches",
       "estimated": true
     },
     {

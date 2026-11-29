@@ -1,8 +1,9 @@
 //! Super Clean: Claybroom's own addition. One scan runs Quick
 //! Clean, Clean clutter, Clean browser, Find duplicates and Analyze photos, and suggests unused
 //! apps to uninstall and startup items to turn off. Results come in two lanes: "Safe to clean
-//! now" (regenerable junk, ticked like Quick Clean's recommended selection) and "Your call"
-//! (personal files, apps and startup items, never ticked for you). Each lane's full list is the
+//! now" (regenerable junk and the Trash, ticked like Quick Clean's recommended selection) and
+//! "Your call" (your own files and browser data, duplicates, photos, apps and startup items, never
+//! ticked for you). Each lane's full list is the
 //! existing screen for it, filled with the same results, so "See all" shows the same selection.
 
 use crate::apps::{self, App, StartItem};
@@ -153,6 +154,24 @@ fn section(ui: &mut egui::Ui, ic: Icon, title: &str, sub: &str, has_more: bool) 
     all
 }
 
+/// One junk category: a tick box for all of it, its name and its size.
+fn category_row(ui: &mut egui::Ui, c: &mut Category, indent: f32) {
+    let sel = c.items.iter().filter(|i| i.selected).count();
+    let (all, some) = (sel == c.items.len(), sel > 0);
+    ui.horizontal(|ui| {
+        ui.set_min_height(30.0);
+        ui.add_space(indent);
+        if kit::check(ui, all, some && !all, true) {
+            c.items.iter_mut().for_each(|i| i.selected = !all);
+        }
+        ui.label(RichText::new(&c.title).size(14.5)).on_hover_text(c.tip);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let bytes: u64 = c.items.iter().map(|i| i.size).sum();
+            ui.label(b(fmt_size(bytes), 14.0).color(if some { size_color() } else { dim() }));
+        });
+    });
+}
+
 /// One suggestion: a tick box, a name, a note and a size on the right.
 fn pick_row(ui: &mut egui::Ui, on: &mut bool, name: &str, note: &str, size: Option<u64>) {
     ui.horizontal(|ui| {
@@ -252,7 +271,7 @@ impl Sweep {
         if !self.super_ready || self.quick.is_none() {
             let rows = [
                 (Icon::Clutter, "Everything in one scan", "Junk, browser data, duplicates, photos, apps and startup items."),
-                (Icon::Check, "Safe things first", "Only files apps make again are ticked for you."),
+                (Icon::Check, "Safe things first", "Only junk apps make again, and your Trash, are ticked for you."),
                 (Icon::Picture, "Your files stay yours", "Duplicates and photos are suggestions you tick yourself."),
                 (Icon::Speed, "Lighter and faster", "See unused apps and startup items you could stop."),
             ];
@@ -267,18 +286,21 @@ impl Sweep {
         let (dup_n, dup_total, dup_top) = (pk.dup_n, pk.dup_total, pk.dup_top.clone());
         let (photo_n, photo_total, photo_top) = (pk.photo_n, pk.photo_total, pk.photo_top.clone());
         let unused_label = clean::UNUSED_DAYS[s.unused_idx.min(3)].1;
-        // Everything found, for the heading.
-        let junk_total: u64 = self.quick.iter().flatten().flat_map(|c| &c.items).map(|i| i.size).sum();
+        // The heading leads with what's safe to clean; the rest is for you to review.
+        let cat_size = |c: &Category| c.items.iter().map(|i| i.size).sum::<u64>();
+        let safe_total: u64 = self.quick.iter().flatten().filter(|c| crate::recommended(c)).map(cat_size).sum();
+        let personal_total: u64 = self.quick.iter().flatten().filter(|c| !crate::recommended(c)).map(cat_size).sum();
         let unused: Vec<usize> = self.apps.iter().flatten().enumerate().filter(|(_, a)| is_unused(a, &s)).map(|(i, _)| i).collect();
         let app_total: u64 = unused.iter().filter_map(|&i| self.apps.as_ref()?.get(i)).map(|a| a.total()).sum();
         let stoppable: Vec<usize> = self.startup.iter().flatten().enumerate().filter(|(_, i)| can_stop(i)).map(|(i, _)| i).collect();
-        let found = fmt_size(junk_total + dup_total + photo_total + app_total);
-        results_heading(
-            ui,
-            &[("Super Clean found ", ink()), (&found, size_color())],
-            false,
-            "Left: files apps and browsers make again, ticked like Quick Clean. Right: suggestions about your own files, apps and startup items. Nothing on the right is ticked for you.",
-        );
+        let safe = fmt_size(safe_total);
+        let review = personal_total + dup_total + photo_total + app_total;
+        let sub = if review == 0 {
+            "Safe to clean now: junk apps and browsers make again, and your Trash, ticked for you.".to_string()
+        } else {
+            format!("Plus {} in your own files, browser data and apps for you to review under Your call. Nothing there is ticked for you.", fmt_size(review))
+        };
+        results_heading(ui, &[(&safe, size_color()), (" safe to clean now", ink())], false, &sub);
 
         let (size, n) = self.super_selected();
         let summary = if n == 0 { selected_parts(0, 0) } else { vec![(fmt_size(size), size_color()), (format!(" selected · {n} item(s)"), ink())] };
@@ -298,29 +320,14 @@ impl Sweep {
                         kit::icon(ui.painter(), r, Icon::Check, kit::good());
                         ui.label(b("Safe to clean now", 17.0));
                     });
-                    ui.label(muted("Apps and browsers make these again when they need them."));
+                    ui.label(muted("Apps and browsers make these again when they need them; the Trash holds what you already threw away."));
                     ui.add_space(6.0);
-                    egui::ScrollArea::vertical().id_salt("super_safe").max_height(h - 130.0).show(ui, |ui| {
-                        for c in self.quick.iter_mut().flatten() {
-                            let sel = c.items.iter().filter(|i| i.selected).count();
-                            let (all, some) = (sel == c.items.len(), sel > 0);
-                            ui.horizontal(|ui| {
-                                ui.set_min_height(30.0);
-                                if kit::check(ui, all, some && !all, true) {
-                                    c.items.iter_mut().for_each(|i| i.selected = !all);
-                                }
-                                ui.label(RichText::new(&c.title).size(14.5)).on_hover_text(c.tip);
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    let bytes: u64 = c.items.iter().map(|i| i.size).sum();
-                                    ui.label(b(fmt_size(bytes), 14.0).color(if some { size_color() } else { dim() }));
-                                });
-                            });
+                    egui::ScrollArea::vertical().id_salt("super_safe").max_height(h - 110.0).show(ui, |ui| {
+                        for c in self.quick.iter_mut().flatten().filter(|c| crate::recommended(c)) {
+                            category_row(ui, c, 0.0);
                         }
                     });
                     ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Cookies, Downloads and large files wait for you to tick them.").size(12.5).color(dim()));
-                    });
                     if ui.link(RichText::new("See every file ›").color(accent())).clicked() {
                         go = Some(Page::Quick);
                     }
@@ -337,6 +344,16 @@ impl Sweep {
                     });
                     ui.label(muted("Suggestions about your own files, apps and startup. Tick what you want gone."));
                     egui::ScrollArea::vertical().id_salt("super_call").max_height(h - 70.0).show(ui, |ui| {
+                        // Your own files and browser data: Downloads, large files, history, cookies…
+                        let has_personal = self.quick.iter().flatten().any(|c| !crate::recommended(c));
+                        let sub = if has_personal { format!("Downloads, large files and browser data · {}", fmt_size(personal_total)) } else { "Nothing here".to_string() };
+                        if section(ui, Icon::Folder, "Your files and browser data", &sub, has_personal) {
+                            go = Some(Page::Quick);
+                        }
+                        for c in self.quick.iter_mut().flatten().filter(|c| !crate::recommended(c)) {
+                            category_row(ui, c, 30.0);
+                        }
+
                         // Duplicates
                         let sub = if dup_n == 0 { "No copies".to_string() } else { format!("{} extra copies · {}", dup_n, fmt_size(dup_total)) };
                         if section(ui, Icon::Duplicates, "Duplicates", &sub, dup_n > 0) {
@@ -496,6 +513,19 @@ pub fn home_card(ui: &mut egui::Ui, enabled: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::apps::{StartItem, StartKind};
+
+    /// What "Safe to clean now" ticks: every category title a scan produces, with its default.
+    #[test]
+    fn only_regenerable_junk_and_the_trash_are_ticked() {
+        let cat = |title: &str, to_trash| crate::clean::Category { title: title.into(), tip: "", items: vec![], to_trash, open: false, browser: false };
+        let ticked = ["App caches", "Log Files", "Trash", "Developer leftovers", "Junk on external drives", "Web cache", "Caches"];
+        for t in ticked {
+            assert!(crate::recommended(&cat(t, false)), "{t} should be ticked");
+        }
+        for (t, to_trash) in [("Downloads", true), ("Large Files", true), ("Browsing history", false), ("Cookies", false), (crate::clean::AUTOFILL, false), (crate::clean::PASSWORDS, false)] {
+            assert!(!crate::recommended(&cat(t, to_trash)), "{t} is yours to decide");
+        }
+    }
 
     #[test]
     fn only_items_that_can_be_turned_off_are_suggested() {

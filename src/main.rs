@@ -944,10 +944,12 @@ impl Sweep {
     }
 }
 
-/// Recommended: everything except personal files and cookies (cookies sign you out of sites).
+/// Recommended (ticked for you): junk apps and browsers make again, and the Trash. Not personal
+/// files, cookies (they sign you out of sites), browsing history (apps don't make it again), saved
+/// form data or passwords.
 fn recommended(c: &Category) -> bool {
     let t = c.title.to_lowercase();
-    !c.to_trash && !t.contains("cookies") && c.title != clean::AUTOFILL && c.title != clean::PASSWORDS
+    !c.to_trash && !t.contains("cookies") && !t.contains("history") && c.title != clean::AUTOFILL && c.title != clean::PASSWORDS
 }
 
 impl eframe::App for Sweep {
