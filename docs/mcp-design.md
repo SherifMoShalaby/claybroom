@@ -654,7 +654,7 @@ Built behind the off-by-default Cargo feature `mcp-clean` (`src/mcp_clean.rs`, `
 
 Tests: `tests/mcp_clean.rs` covers a "no", an unticked "yes", the switch off, single-use plans, a client without prompts, and a confirmed clean; the Trash move of a confirmed personal file is tested on Linux only. On macOS the `trash` crate asks Finder (`osascript`, output captured), so it may need Automation permission for the AI tool: **unverified**.
 
-Not built yet: MRTR (`2026-07-28` clients can't confirm personal items), `open_in_claybroom`, the GUI and scheduled job taking `clean.lock`, periodic Statistics ingest while the GUI runs, `photos::clean` through `remove_path`, the mechanics rows (added when the feature ships). Ship gates: the stable `claybroom.exe` is done (v0.1.2); the outside security review is open; the macOS Full Disk Access broker is done (below), apart from its Dock icon.
+Not built yet: MRTR (`2026-07-28` clients can't confirm personal items), `open_in_claybroom`, the GUI and scheduled job taking `clean.lock`, periodic Statistics ingest while the GUI runs, `photos::clean` through `remove_path`, the mechanics rows (added when the feature ships). Ship gates: the stable `claybroom.exe` is done (v0.1.2); the outside security review is open; the macOS Full Disk Access broker is done (below).
 
 ### Full Disk Access broker status (2026-11-29)
 
@@ -664,7 +664,8 @@ Built in `src/mcp_broker.rs` (feature `mcp-clean`, macOS only), behind its own s
 - The broker serves the same `Server` per connection (`claybroom_status` says `via_claybroom_app: true`), in a folder created 0700 before binding, accepts only the same uid (`peer_cred`), re-reads the switch at every connection, never replaces a socket that still answers, and exits after 10 idle minutes. `--mcp-broker` returns before the window, tray or any settings write.
 - Tested: `tests/mcp_clean.rs` runs scans, a prompt round trip and a clean through a broker (started directly by a debug-only hook). A real `open -n -g` launch from an ad-hoc-signed test bundle with the switch off exits at once and the pipe falls back.
 - **Verified 2026-11-29:** with Full Disk Access granted to an ad-hoc-signed test bundle and the switch on, `claybroom --mcp` run from a shell *without* Full Disk Access reported `via_claybroom_app: true` and `full_disk_access: true`. macOS applies the app's grant to the `open`-started broker.
-- **Known issue:** the broker shows as a regular app (a "claybroom" Dock icon) while it runs, up to 10 idle minutes.
+- The broker sets its activation policy to "prohibited" at start, so it has no Dock icon (checked with the test bundle).
+- macOS ties the grant to the app's signature: rebuilding the ad-hoc-signed test bundle lost it. Signed releases would keep it across updates; unsigned ones may need the grant again after each update, as the app itself already does.
 - **For the security review:** the broker is a confused deputy. Any process of the same user can start `claybroom --mcp` (or connect to the socket) and read what Claybroom's Full Disk Access sees, and, with the cleaning switch on, answer the cleaning prompt itself. Both switches are off by default and the person is told this next to the switch.
 
 ## Side findings (independent of MCP)

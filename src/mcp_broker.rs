@@ -143,6 +143,10 @@ pub fn serve() {
         return;
     }
     let _ = std::fs::remove_file(&sock);
+    // LaunchServices starts it as a regular app; take it out of the Dock and the app switcher.
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        objc2_app_kit::NSApplication::sharedApplication(mtm).setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Prohibited);
+    }
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
     rt.block_on(async move {
         let Ok(listener) = tokio::net::UnixListener::bind(&sock) else { return };
