@@ -480,8 +480,13 @@ impl Sweep {
                                 ui.label(RichText::new(if it.on { "On" } else { "Off" }).size(13.5));
                                 // System-wide items ask for an administrator (macOS's own prompt).
                                 if kit::switch(ui, it.on, !it.system || cfg!(target_os = "macos")) {
-                                    if let Err(e) = apps::set_on(it, !it.on) {
-                                        err = Some(e);
+                                    match clean::CleanLock::take() {
+                                        Some(_lock) => {
+                                            if let Err(e) = apps::set_on(it, !it.on) {
+                                                err = Some(e);
+                                            }
+                                        }
+                                        None => err = Some(clean::BUSY.into()),
                                     }
                                 }
                                 if it.system {

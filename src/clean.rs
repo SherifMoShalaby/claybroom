@@ -1200,6 +1200,9 @@ pub fn scan_duplicates(folders: &[PathBuf], s: &Settings, p: &Progress) -> Vec<D
 
 // ---------- removing ----------
 
+/// What to tell the person when a change can't wait for another clean to finish.
+pub const BUSY: &str = "Claybroom is already cleaning (here, on a schedule or for an AI tool). Try again in a moment.";
+
 /// Only one clean at a time across Claybroom processes (window, scheduled job, MCP servers):
 /// `clean.lock` next to settings.json holds the cleaning process's id.
 pub struct CleanLock(PathBuf);

@@ -431,7 +431,8 @@ impl Sweep {
         // Settings › Trash: empty old Trash items in the background (never during a picture).
         if saved.settings.trash_auto && shot.is_none() {
             let days = clean::TRASH_DAYS[saved.settings.trash_days_idx.min(4)];
-            std::thread::spawn(move || clean::empty_old_trash(days));
+            // Skipped if something else is cleaning: it runs again at the next start.
+            std::thread::spawn(move || clean::CleanLock::take().map(|_lock| clean::empty_old_trash(days)));
         }
         let page = match start {
             "quick" => Page::Quick,
@@ -1471,6 +1472,7 @@ impl Sweep {
             Some(Confirm::Apps) => {
                 let sel: Vec<apps::App> = self.apps.iter().flatten().filter(|a| a.selected).cloned().collect();
                 self.clean_job = Some(spawn(ctx, move || {
+                    let _lock = clean::CleanLock::wait(&p);
                     let errs: Vec<String> = sel
                         .iter()
                         .filter_map(|a| {
@@ -1484,6 +1486,10 @@ impl Sweep {
             Some(Confirm::RemoveStartup(i)) => {
                 if let Some(list) = self.startup.as_mut() {
                     if let Some(it) = list.get(i) {
+                        let Some(_lock) = clean::CleanLock::take() else {
+                            self.message = Some(clean::BUSY.into());
+                            return;
+                        };
                         match apps::remove(it) {
                             Ok(()) => {
                                 list.remove(i);
