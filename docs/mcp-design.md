@@ -672,4 +672,4 @@ Built in `src/mcp_broker.rs` (feature `mcp-clean`, macOS only), behind its own s
 
 - **Statistics bug:** app caches are counted as "Other". `stat_key` matches `"application cache"` (`src/main.rs:190`), but the category is titled `"App caches"` (`src/clean.rs:403`).
 - ~~**Removals outside `remove_path`**~~ *Fixed 2026-11-29:* photo cleaning, app uninstalls and startup-item removal go through `clean::remove_path` (via `remove_one`).
-- **No locking on the scheduled log:** `scheduled-log.json` is read-modify-written by both the background job and the GUI without a lock (`src/schedule.rs:75-81`, `src/schedule.rs:87`, `src/schedule.rs:129`).
+- ~~**No locking on the scheduled log**~~ *Fixed 2026-11-29:* every read-modify-write of `scheduled-log.json` and `mcp-log.json` holds `log.lock` and writes through a temporary file and a rename.

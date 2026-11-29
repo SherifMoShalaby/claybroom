@@ -76,28 +76,68 @@ pub fn last_runs() -> BTreeMap<String, u64> {
     read_json("schedule-state.json")
 }
 
+type LogEntry = (u64, String, u64, u64);
+
+/// The pending Statistics logs are read and rewritten by the window, the scheduled job and MCP
+/// servers: each read-modify-write holds `log.lock`, waiting up to 3 s for another one to finish.
+fn log_lock(dir: &std::path::Path) -> Option<clean::CleanLock> {
+    for _ in 0..30 {
+        if let Some(l) = clean::CleanLock::take_in(dir, "log.lock") {
+            return Some(l);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    None
+}
+
+/// Write via a temporary file and a rename, so a crash never leaves half a log.
+fn write_log(dir: &std::path::Path, name: &str, log: &[LogEntry]) {
+    let _ = std::fs::create_dir_all(dir);
+    // A per-process temporary name, so two writers never share one.
+    let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, serde_json::to_vec(log).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, dir.join(name));
+    }
+}
+
+fn read_log(dir: &std::path::Path, name: &str) -> Vec<LogEntry> {
+    std::fs::read(dir.join(name)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
 /// Cleanings the background job did, for the Statistics page: (time, key, bytes, items).
-/// Also the cleanings AI tools did over MCP (`mcp-log.json`).
-pub fn take_pending_log() -> Vec<(u64, String, u64, u64)> {
+/// Also the cleanings AI tools did over MCP (`mcp-log.json`). If another process holds the logs,
+/// they're left for next time.
+pub fn take_pending_log() -> Vec<LogEntry> {
+    take_pending_in(&dir())
+}
+
+fn take_pending_in(dir: &std::path::Path) -> Vec<LogEntry> {
+    let Some(_lock) = log_lock(dir) else { return vec![] };
     let mut all = vec![];
     for name in ["scheduled-log.json", "mcp-log.json"] {
-        let v: Vec<(u64, String, u64, u64)> = read_json(name);
+        let v = read_log(dir, name);
         if !v.is_empty() {
-            let _ = std::fs::write(dir().join(name), b"[]");
+            write_log(dir, name, &[]);
         }
         all.extend(v);
     }
     all
 }
 
-/// Add cleanings to a pending log the app reads on start.
-/// ponytail: read-modify-write without a lock, like scheduled-log.json; a lost entry only costs a Statistics row.
-#[cfg(feature = "mcp-clean")]
-pub(crate) fn append_log(name: &str, entries: Vec<(u64, String, u64, u64)>) {
-    let mut log: Vec<(u64, String, u64, u64)> = read_json(name);
+/// Add cleanings to a pending log the app reads on start. Without the lock (another process
+/// held it for 3 s), the entries are dropped: they only cost a Statistics row.
+pub(crate) fn append_log(name: &str, entries: Vec<LogEntry>) {
+    append_in(&dir(), name, entries)
+}
+
+fn append_in(dir: &std::path::Path, name: &str, entries: Vec<LogEntry>) {
+    if entries.is_empty() {
+        return;
+    }
+    let Some(_lock) = log_lock(dir) else { return };
+    let mut log = read_log(dir, name);
     log.extend(entries);
-    let _ = std::fs::create_dir_all(dir());
-    let _ = std::fs::write(dir().join(name), serde_json::to_vec(&log).unwrap_or_default());
+    write_log(dir, name, &log);
 }
 
 /// `claybroom --scheduled-clean`: clean the browsers that are due and closed, empty old Trash.
@@ -106,7 +146,7 @@ pub fn run_scheduled() {
     let Some(_lock) = clean::CleanLock::take() else { return };
     let s: Settings = read_json("settings.json");
     let mut last = last_runs();
-    let mut log: Vec<(u64, String, u64, u64)> = read_json("scheduled-log.json");
+    let mut log: Vec<LogEntry> = vec![];
     let t = now();
     let running = clean::running_processes();
     let opts = browser_opts(&s);
@@ -148,7 +188,7 @@ pub fn run_scheduled() {
     }
     let _ = std::fs::create_dir_all(dir());
     let _ = std::fs::write(dir().join("schedule-state.json"), serde_json::to_vec(&last).unwrap_or_default());
-    let _ = std::fs::write(dir().join("scheduled-log.json"), serde_json::to_vec(&log).unwrap_or_default());
+    append_log("scheduled-log.json", log);
 }
 
 /// Set up or remove the hourly background job (a launch agent on macOS, a scheduled task on
@@ -211,6 +251,38 @@ pub fn sync_agent(on: bool) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    /// Writers append while the window takes the log, all at once: no entry is lost or counted twice.
+    #[test]
+    fn pending_logs_survive_writers_racing_the_window() {
+        let dir = std::env::temp_dir().join(format!("claybroom-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let writers: Vec<_> = (0..6)
+            .map(|w| {
+                let d = dir.clone();
+                std::thread::spawn(move || {
+                    for i in 0..40 {
+                        let name = if w % 2 == 0 { "scheduled-log.json" } else { "mcp-log.json" };
+                        super::append_in(&d, name, vec![(w * 1000 + i, "Trash".into(), 1, 1)]);
+                    }
+                })
+            })
+            .collect();
+        let mut taken = vec![];
+        while writers.iter().any(|w| !w.is_finished()) {
+            taken.extend(super::take_pending_in(&dir));
+        }
+        writers.into_iter().for_each(|w| w.join().unwrap());
+        taken.extend(super::take_pending_in(&dir));
+        let mut ids: Vec<u64> = taken.iter().map(|e| e.0).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(taken.len(), 240, "every entry once");
+        assert_eq!(ids.len(), 240);
+        assert!(!dir.join("log.lock").exists(), "the lock is released");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn due_follows_the_frequency() {
         use super::due;

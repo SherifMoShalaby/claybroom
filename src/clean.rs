@@ -1271,15 +1271,32 @@ pub struct CleanLock(PathBuf);
 
 impl CleanLock {
     pub fn take() -> Option<CleanLock> {
-        let dir = crate::schedule::dir();
-        let path = dir.join("clean.lock");
+        CleanLock::take_file("clean.lock")
+    }
+
+    /// The same kind of lock under another file name (`log.lock` guards the pending Statistics logs).
+    pub(crate) fn take_file(name: &str) -> Option<CleanLock> {
+        CleanLock::take_in(&crate::schedule::dir(), name)
+    }
+
+    pub(crate) fn take_in(dir: &Path, name: &str) -> Option<CleanLock> {
+        let path = dir.join(name);
         let _ = fs::create_dir_all(&dir);
+        // ponytail: two processes taking over the same abandoned lock at once could both win; it
+        // only happens after a crash, and a rename-based takeover would close it.
         if fs::read_to_string(&path).is_ok_and(|s| lock_abandoned(&s, &path)) {
             let _ = fs::remove_file(&path);
         }
-        let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&path).ok()?;
-        let _ = std::io::Write::write_all(&mut f, std::process::id().to_string().as_bytes());
-        Some(CleanLock(path))
+        // Write the owner first, then link it into place: linking fails if the lock exists, and
+        // nobody ever sees a lock without its owner (and mistakes it for an abandoned one).
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = dir.join(format!("{name}.{}.{n}", std::process::id()));
+        fs::write(&tmp, std::process::id().to_string()).ok()?;
+        let got = fs::hard_link(&tmp, &path).is_ok();
+        let _ = fs::remove_file(&tmp);
+        // Not `then_some`: it would build (and drop, deleting the lock) even when linking failed.
+        if got { Some(CleanLock(path)) } else { None }
     }
 
     /// Wait for another process's clean to finish (for the window's cleans, on their own thread).
@@ -1478,6 +1495,35 @@ pub fn clean_duplicates(groups: &[DupGroup], to_trash: bool, p: &Progress) -> Cl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Threads of one process, each holding the lock for a read-add-write: none is lost.
+    #[test]
+    fn file_lock_is_held_by_one_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("claybroom-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("n"), "0").unwrap();
+        let ts: Vec<_> = (0..8)
+            .map(|_| {
+                let d = dir.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..200 {
+                        let _l = loop {
+                            if let Some(l) = CleanLock::take_in(&d, "t.lock") {
+                                break l;
+                            }
+                            std::thread::yield_now();
+                        };
+                        let n: u64 = fs::read_to_string(d.join("n")).unwrap().parse().unwrap();
+                        fs::write(d.join("n"), (n + 1).to_string()).unwrap();
+                    }
+                })
+            })
+            .collect();
+        ts.into_iter().for_each(|t| t.join().unwrap());
+        assert_eq!(fs::read_to_string(dir.join("n")).unwrap(), "1600");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn drive_trash_is_told_apart_from_helper_files() {
