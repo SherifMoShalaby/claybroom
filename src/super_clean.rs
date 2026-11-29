@@ -125,9 +125,11 @@ pub(crate) fn is_unused(a: &App, s: &Settings) -> bool {
     a.can_uninstall() && a.last_used.is_some_and(|t| SystemTime::now().duration_since(t).is_ok_and(|d| d.as_secs() > days * 86400))
 }
 
-/// Startup items worth suggesting: on now, and changeable without an administrator.
-fn can_stop(i: &StartItem) -> bool {
-    i.on && !i.system
+/// Startup items worth suggesting: on now, and changeable without an administrator. Login items
+/// can only be removed, not turned off (`apps::set_on` refuses them), and they all share the
+/// location "Login items", so they're left to the Startup screen.
+pub(crate) fn can_stop(i: &StartItem) -> bool {
+    i.on && !i.system && i.location != "Login items"
 }
 
 /// A "Your call" section header; returns true when "See all" is clicked.
@@ -337,7 +339,7 @@ impl Sweep {
                     egui::ScrollArea::vertical().id_salt("super_call").max_height(h - 70.0).show(ui, |ui| {
                         // Duplicates
                         let sub = if dup_n == 0 { "No copies".to_string() } else { format!("{} extra copies · {}", dup_n, fmt_size(dup_total)) };
-                        if section(ui, Icon::Duplicates, "Duplicates", &sub, !dup_n == 0) {
+                        if section(ui, Icon::Duplicates, "Duplicates", &sub, dup_n > 0) {
                             go = Some(Page::Duplicates);
                         }
                         for (path, sz) in &dup_top {
@@ -351,7 +353,7 @@ impl Sweep {
 
                         // Photos
                         let sub = if photo_n == 0 { "No bad or look-alike photos".to_string() } else { format!("{} photos · {}", photo_n, fmt_size(photo_total)) };
-                        if section(ui, Icon::Picture, "Bad and look-alike photos", &sub, !photo_n == 0) {
+                        if section(ui, Icon::Picture, "Bad and look-alike photos", &sub, photo_n > 0) {
                             go = Some(Page::Photos);
                         }
                         for (path, _) in &photo_top {
@@ -489,6 +491,20 @@ pub fn home_card(ui: &mut egui::Ui, enabled: bool) -> bool {
             });
         });
     go
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::apps::{StartItem, StartKind};
+
+    #[test]
+    fn only_items_that_can_be_turned_off_are_suggested() {
+        let item = |location: &str, on, system| StartItem { name: "x".into(), kind: StartKind::Application, location: location.into(), on, system, reg_value: None };
+        assert!(super::can_stop(&item("/Users/a/Library/LaunchAgents/x.plist", true, false)));
+        assert!(!super::can_stop(&item("Login items", true, false)), "login items can't be turned off");
+        assert!(!super::can_stop(&item("/Library/LaunchDaemons/x.plist", true, true)), "needs an administrator");
+        assert!(!super::can_stop(&item("/Users/a/Library/LaunchAgents/x.plist", false, false)), "already off");
+    }
 }
 
 #[cfg(test)]

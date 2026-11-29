@@ -655,6 +655,10 @@ impl Sweep {
                     self.done = Some(DoneScreen { page, title: "All clean!".into(), lines, admin: all.needs_admin.clone() });
                 }
             }
+            // Any other clean changes what Super Clean found: it scans again next time.
+            if !matches!(done, Done::Super { .. }) {
+                self.super_ready = false;
+            }
             let cleaned = match &done {
                 Done::Clutter(_) => Some(Page::Clutter),
                 Done::Browsers(_) => Some(Page::Browsers),
@@ -1445,7 +1449,7 @@ impl Sweep {
                 let groups = self.dups.clone().unwrap_or_default();
                 let photo_res = self.photos.clone();
                 let sel: Vec<apps::App> = self.apps.iter().flatten().filter(|a| a.selected).cloned().collect();
-                let stop: Vec<apps::StartItem> = self.startup.iter().flatten().filter(|i| self.super_stop.contains(&i.location)).cloned().collect();
+                let stop: Vec<apps::StartItem> = self.startup.iter().flatten().filter(|i| i.on && crate::super_clean::can_stop(i) && self.super_stop.contains(&i.location)).cloned().collect();
                 self.clean_job = Some(spawn(ctx, move || {
                     let _lock = clean::CleanLock::wait(&p);
                     let mut junk = clean::clean_categories_with(&cats, &p, &opts);
