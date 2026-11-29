@@ -640,7 +640,7 @@ Startup-item toggling stays out: it is reversible, but system items start admini
 5. **Before Phase 2 ships**, all three are required:
    - an outside security review of the cleaning tools;
    - on macOS, MCP scans run through the Claybroom app so they use its Full Disk Access (the LaunchServices broker in section 7);
-   - a stable, unversioned `claybroom.exe` in Windows releases. *Started 2026-11-29: `release.yml` attaches `claybroom.exe` next to the versioned exe; done once a tagged release shows it.*
+   - a stable, unversioned `claybroom.exe` in Windows releases. *Done 2026-11-29: v0.1.2 is the first release with `claybroom.exe` next to the versioned exe.*
 
 ## Phase 2 status (2026-11-29)
 
@@ -654,7 +654,7 @@ Built behind the off-by-default Cargo feature `mcp-clean` (`src/mcp_clean.rs`, `
 
 Tests: `tests/mcp_clean.rs` covers a "no", an unticked "yes", the switch off, single-use plans, a client without prompts, and a confirmed clean; the Trash move of a confirmed personal file is tested on Linux only. On macOS the `trash` crate asks Finder (`osascript`, output captured), so it may need Automation permission for the AI tool: **unverified**.
 
-Not built yet: MRTR (`2026-07-28` clients can't confirm personal items), `open_in_claybroom`, the GUI and scheduled job taking `clean.lock`, periodic Statistics ingest while the GUI runs, `photos::clean` through `remove_path`, the mechanics rows (added when the feature ships). The three ship gates in Decisions are all still open.
+Not built yet: MRTR (`2026-07-28` clients can't confirm personal items), `open_in_claybroom`, the GUI and scheduled job taking `clean.lock`, periodic Statistics ingest while the GUI runs, `photos::clean` through `remove_path`, the mechanics rows (added when the feature ships). Ship gates: the stable `claybroom.exe` is done (v0.1.2); the outside security review and the macOS Full Disk Access broker are still open.
 
 ## Side findings (independent of MCP)
 
