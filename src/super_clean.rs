@@ -317,6 +317,8 @@ impl Sweep {
         self.done = None;
         self.photo_tex.clear();
         self.super_stop.clear();
+        // Old results never come back: a cancelled scan leaves the intro, not stale picks.
+        self.super_ready = false;
         let f: Vec<PathBuf> = self.saved.dup_folders.iter().filter(|f| !self.saved.dup_off.contains(f)).cloned().collect();
         self.super_steps = STEPS.iter().map(|_| Progress::default()).collect();
         let (s, ps, c) = (self.saved.settings.clone(), self.super_steps.clone(), ctx.clone());
@@ -404,8 +406,12 @@ impl Sweep {
         let unused: Vec<usize> = self.apps.iter().flatten().enumerate().filter(|(_, a)| is_unused(a, &s)).map(|(i, _)| i).collect();
         let app_total: u64 = unused.iter().filter_map(|&i| self.apps.as_ref()?.get(i)).map(|a| a.total()).sum();
         let stoppable: Vec<usize> = self.startup.iter().flatten().enumerate().filter(|(_, i)| can_stop(i)).map(|(i, _)| i).collect();
-        let safe = fmt_size(safe_total);
         let review = personal_total + dup_total + photo_total + app_total;
+        if safe_total + review == 0 && stoppable.is_empty() {
+            self.super_ready = false;
+            return self.nothing_to_clean();
+        }
+        let safe = fmt_size(safe_total);
         let sub = if review == 0 {
             "Safe to clean now: junk apps and browsers make again, and your Trash, ticked for you.".to_string()
         } else {
@@ -418,6 +424,8 @@ impl Sweep {
         if self.bottom_bar(ui, "super_bar", |_| {}, summary, "CLEAN SELECTED", n > 0) {
             self.confirm = Some(Confirm::Super);
         }
+        // Without Full Disk Access a small result would look like a clean Mac: say why.
+        self.fda_banner(ui);
 
         let mut go: Option<Page> = None;
         let h = ui.available_height();
@@ -516,10 +524,10 @@ impl Sweep {
 
                         // Startup
                         let sub = if stoppable.is_empty() { "Nothing you can turn off".to_string() } else { format!("{} open when you log in; turning one off doesn't delete it", stoppable.len()) };
-                        if section(ui, Icon::Startup, "Startup items you could stop", &sub, !stoppable.is_empty()) {
-                            go = Some(Page::Startup);
-                        }
-                        for i in stoppable.iter().take(3) {
+                        // All of them are listed here (there are few), so the ticks stay in one place:
+                        // the Startup screen's switches act at once and don't feed this selection.
+                        section(ui, Icon::Startup, "Startup items you could stop", &sub, false);
+                        for i in stoppable.iter() {
                             if let Some(it) = self.startup.as_ref().and_then(|l| l.get(*i)) {
                                 let (name, loc, kind) = (it.name.clone(), it.location.clone(), it.kind.label());
                                 let mut on = self.super_stop.contains(&loc);
@@ -534,7 +542,6 @@ impl Sweep {
                                 }
                             }
                         }
-                        more(ui, stoppable.len());
                     });
                 });
             });
@@ -561,6 +568,9 @@ impl Sweep {
             ui.add_space(18.0);
             kit::progress_ring(ui, frac, time);
             ui.add_space(10.0);
+            // Paths in the home folder read as ~/…, so the screen doesn't show the account name.
+            let home = clean::home().to_string_lossy().into_owned();
+            let text = if home.len() > 1 { text.replace(&home, "~") } else { text };
             ui.label(RichText::new(kit::trunc_mid(&text, 70)).size(15.0).color(dim()));
             ui.add_space(18.0);
             // The five steps, side by side: done ones say what they found.

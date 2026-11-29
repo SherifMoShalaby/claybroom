@@ -6,7 +6,7 @@ use crate::kit::{self, b, muted, tile, Icon, bad, line, dim, accent, size_color,
 use crate::screens::{checkbox, mixed, reveal, results_heading, selected_parts};
 use crate::{apps, intro, now_secs, AppSort, AppTab, Confirm, Entry, StartSort, Sweep};
 use eframe::egui::{self, vec2, Color32, CornerRadius, Margin, RichText, Sense, Stroke, Vec2};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 /// A battery reading for the System monitor.
 #[derive(Clone)]
@@ -249,9 +249,10 @@ impl Sweep {
         };
         let s = &self.saved.settings;
         let large = clean::LARGE_APP_SIZES[s.large_app_idx.min(5)];
-        let (unused_days, unused_label) = clean::UNUSED_DAYS[s.unused_idx.min(3)];
-        let now = SystemTime::now();
-        let is_unused = move |a: &apps::App| a.last_used.is_some_and(|t| now.duration_since(t).is_ok_and(|d| d.as_secs() > unused_days * 86400));
+        let unused_label = clean::UNUSED_DAYS[s.unused_idx.min(3)].1;
+        // The same rule as Super Clean's "Apps you don't use", so "See all" shows the same apps.
+        let settings = s.clone();
+        let is_unused = move |a: &apps::App| crate::super_clean::is_unused(a, &settings);
         match self.app_sort {
             AppSort::Name => list.sort_by_key(|a| a.name.to_lowercase()),
             AppSort::Size => list.sort_by_key(|a| std::cmp::Reverse(a.total())),
