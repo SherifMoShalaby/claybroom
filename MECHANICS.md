@@ -26,10 +26,10 @@ that haven't been checked on that operating system yet.
 | App caches | `~/Library/Caches`, each sandboxed app's `Data/Library/Caches` | `com.apple.Safari/Extensions`, `fontconfig`, `Java` |
 | | `/Library/Caches` and `getconf DARWIN_USER_CACHE_DIR` (setting "Include system caches and logs") | `com.apple.FontRegistry`, `com.apple.metadata.mdworker` |
 | Log files | `~/Library/Logs`, sandboxed apps' `Data/Library/Logs`; `/Library/Logs` (system setting) | |
-| Trash | `~/.Trash` (empty folders removed too) | |
+| Trash | `~/.Trash` (empty folders removed too), and each external drive's `.Trashes` | `MobileBackups`; Mac OS Extended (HFS) drives |
 | Downloads | `~/Downloads` (setting "Include Downloads") and Mail's download folders | |
 | Developer leftovers | `~/Library/Developer/Xcode/{DerivedData,Simulators}`, npm's `_cacache` | |
-| Junk on external drives | each `/Volumes/*`: `.Trashes`, `.DS_Store`, `._*` files, `.fseventsd`, `.Spotlight-V100`, `.TemporaryItems`, `.VolumeIcon.icns` | `MobileBackups`; Mac OS Extended (HFS) drives |
+| Junk on external drives | each `/Volumes/*`: `.DS_Store`, `._*` files, `.fseventsd`, `.Spotlight-V100`, `.TemporaryItems`, `.VolumeIcon.icns` | Mac OS Extended (HFS) drives |
 | Large files | the home folder (or the whole computer, setting) | Applications |
 
 Windows (estimated): app caches = `%TEMP%`, `%LOCALAPPDATA%\Temp`; system cache = `C:\Windows\Temp`;

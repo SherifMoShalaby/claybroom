@@ -61,6 +61,11 @@ pub const PICTURE_BYTES: f64 = 3.0e6;
 pub const VIDEO_MINUTE_BYTES: f64 = 16.0e6;
 pub const SONG_BYTES: f64 = 4.0e6;
 
+/// Inside an external drive's Trash (`/Volumes/<drive>/.Trashes/…`).
+pub fn in_drive_trash(p: &Path) -> bool {
+    p.components().any(|c| c.as_os_str() == ".Trashes")
+}
+
 pub fn is_drive_junk(name: &str, is_dir: bool) -> bool {
     if is_dir {
         DRIVE_JUNK_DIRS.contains(&name)
@@ -490,10 +495,16 @@ pub fn scan_clutter(s: &Settings, p: &Progress) -> Vec<Category> {
 
     #[cfg(target_os = "macos")]
     if s.scan_external {
-        let items = scan_external(p);
+        // A drive's .Trashes is that drive's Trash: it's listed (and emptied) with the Trash,
+        // not hidden among helper files.
+        let (trash, items): (Vec<Item>, Vec<Item>) = scan_external(p).into_iter().partition(|i| in_drive_trash(&i.path));
+        if let Some(t) = cats.iter_mut().find(|c| c.title == "Trash") {
+            t.items.extend(trash);
+            t.items.sort_by(|a, b| b.size.cmp(&a.size));
+        }
         cats.push(Category {
             title: "Junk on external drives".into(),
-            tip: "Helper files macOS leaves on external drives (.DS_Store, ._ files, drive trash).",
+            tip: "Helper files macOS leaves on external drives (.DS_Store, ._ files, Spotlight and other indexes).",
             items,
             to_trash: false,
             open: false,
@@ -1467,6 +1478,13 @@ pub fn clean_duplicates(groups: &[DupGroup], to_trash: bool, p: &Progress) -> Cl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drive_trash_is_told_apart_from_helper_files() {
+        assert!(in_drive_trash(Path::new("/Volumes/USB/.Trashes/501/holiday.mov")));
+        assert!(!in_drive_trash(Path::new("/Volumes/USB/.Spotlight-V100")));
+        assert!(!in_drive_trash(Path::new("/Volumes/USB/Photos/._IMG_1.jpg")));
+    }
 
     #[test]
     fn remove_one_refuses_protected_folders() {

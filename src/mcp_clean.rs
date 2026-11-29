@@ -43,7 +43,8 @@ pub fn tier(title: &str, path: &Path) -> Option<Tier> {
     match title {
         "App caches" | "Log Files" | "Developer leftovers" | "Web cache" => Some(Tier::Junk),
         // A drive's .Trashes is that drive's Trash; the rest is macOS helper files.
-        "Junk on external drives" if path.components().any(|c| c.as_os_str() == ".Trashes") => Some(Tier::EmptyTrash),
+        // Drive Trash is listed under "Trash"; this stays in case an older scan still mixes it in.
+        "Junk on external drives" if clean::in_drive_trash(path) => Some(Tier::EmptyTrash),
         "Junk on external drives" => Some(Tier::Junk),
         "Trash" => Some(Tier::EmptyTrash),
         "Downloads" | "Large Files" | "Browsing history" | "Cookies" | "Duplicates" | "Photos" => Some(Tier::Personal),
