@@ -14,6 +14,8 @@ mod mechanics;
 mod mcp;
 #[cfg(feature = "mcp-clean")]
 mod mcp_clean;
+#[cfg(all(feature = "mcp-clean", target_os = "macos"))]
+mod mcp_broker;
 mod panel;
 mod tray;
 mod update;
@@ -78,8 +80,18 @@ fn main() -> eframe::Result {
     // `--mcp [--privacy minimal|names|full]`: serve MCP on stdin/stdout for AI tools, no window.
     #[cfg(feature = "mcp")]
     if args.iter().any(|a| a == "--mcp") {
-        let privacy = args.iter().position(|a| a == "--privacy").and_then(|i| args.get(i + 1));
-        mcp::serve(mcp::Privacy::parse(privacy.map(String::as_str)));
+        let privacy = mcp::Privacy::parse(args.iter().position(|a| a == "--privacy").and_then(|i| args.get(i + 1)).map(String::as_str));
+        #[cfg(all(feature = "mcp-clean", target_os = "macos"))]
+        if mcp_broker::pipe(privacy) {
+            return Ok(());
+        }
+        mcp::serve(privacy);
+        return Ok(());
+    }
+    // `--mcp-broker` (macOS): the MCP server started through LaunchServices, see mcp_broker.rs.
+    #[cfg(all(feature = "mcp-clean", target_os = "macos"))]
+    if args.iter().any(|a| a == "--mcp-broker") {
+        mcp_broker::serve();
         return Ok(());
     }
     // `--scheduled-clean`: what the hourly background job runs (Settings › Browser Cleaning, Trash).

@@ -123,6 +123,9 @@ pub struct Settings {
     /// Settings › General: let AI tools clean over MCP (`claybroom --mcp`). Off by default, and
     /// no MCP tool can turn it on. Personal files still need a "yes" each time.
     pub mcp_clean: bool,
+    /// Settings › General (macOS): AI tools' scans run in a Claybroom process started by macOS,
+    /// so Claybroom's Full Disk Access applies instead of the AI tool's. Off by default.
+    pub mcp_broker: bool,
 }
 
 pub const TRASH_DAYS: [u64; 5] = [1, 3, 7, 14, 30];
@@ -162,6 +165,7 @@ impl Default for Settings {
             tray: true,
             folder_action: true,
             mcp_clean: false,
+            mcp_broker: false,
         }
     }
 }

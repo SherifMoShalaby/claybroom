@@ -87,6 +87,8 @@ pub struct Server {
     pub(crate) privacy: Privacy,
     #[cfg(feature = "mcp-clean")]
     pub(crate) clean: Arc<crate::mcp_clean::State>,
+    /// Served by `claybroom --mcp-broker` (macOS), with Claybroom's own Full Disk Access.
+    pub(crate) via_broker: bool,
 }
 
 // ---------- inputs ----------
@@ -180,6 +182,7 @@ impl Server {
             privacy,
             #[cfg(feature = "mcp-clean")]
             clean: Default::default(),
+            via_broker: false,
         }
     }
 
@@ -191,6 +194,7 @@ impl Server {
             "os": std::env::consts::OS,
             "full_disk_access": if cfg!(target_os = "macos") { json!(!clean::needs_full_disk_access()) } else { Value::Null },
             "privacy": format!("{:?}", self.privacy).to_lowercase(),
+            "via_claybroom_app": self.via_broker,
             "can_clean": cfg!(feature = "mcp-clean") && schedule::read_settings().mcp_clean,
             "scans": scans,
         }))

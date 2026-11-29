@@ -913,6 +913,12 @@ impl Sweep {
                     ui.add_space(6.0);
                     kit::tick(ui, &mut s.mcp_clean, "Let AI tools clean junk (claybroom --mcp)");
                     ui.label(muted("Caches, logs and developer leftovers only. Personal files, the Trash and browser data still need your \"yes\" in the AI tool each time; passwords, apps and startup items are never cleaned by AI tools."));
+                    #[cfg(target_os = "macos")]
+                    {
+                        ui.add_space(6.0);
+                        kit::tick(ui, &mut s.mcp_broker, "Let AI tools use Claybroom's Full Disk Access");
+                        ui.label(muted("AI tools' scans then see the Trash, Mail downloads and Safari data. Any app you run could use this too, so leave it off unless you use Claybroom with an AI tool."));
+                    }
                 }
                 // Appearance: the warm look, following the system's light/dark or fixed.
                 section(ui, "Appearance");

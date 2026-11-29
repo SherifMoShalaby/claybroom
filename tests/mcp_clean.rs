@@ -18,7 +18,10 @@ struct Home {
 
 impl Home {
     fn new(name: &str) -> Home {
-        let root = std::env::temp_dir().join(format!("claybroom-{name}-{}", std::process::id()));
+        Home::at(std::env::temp_dir().join(format!("claybroom-{name}-{}", std::process::id())))
+    }
+
+    fn at(root: PathBuf) -> Home {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         // macOS's temp folder is behind a link (/var → /private/var); scans report the real path.
@@ -33,7 +36,7 @@ impl Home {
         fs::write(root.join("Downloads/report.pdf"), vec![3u8; 80_000]).unwrap();
         fs::write(root.join(".config/user-dirs.dirs"), "XDG_DOWNLOAD_DIR=\"$HOME/Downloads\"\n").unwrap();
         let h = Home { root, cache, trash };
-        h.allow(true);
+        h.allow(true, false);
         h
     }
 
@@ -42,8 +45,8 @@ impl Home {
     }
 
     /// Settings › "Let AI tools clean junk", as the app would save it.
-    fn allow(&self, on: bool) {
-        let s = json!({ "scan_system": false, "scan_external": false, "scan_large_files": false, "mcp_clean": on });
+    fn allow(&self, on: bool, broker: bool) {
+        let s = json!({ "scan_system": false, "scan_external": false, "scan_large_files": false, "mcp_clean": on, "mcp_broker": broker });
         for d in self.configs() {
             fs::create_dir_all(&d).unwrap();
             fs::write(d.join("settings.json"), s.to_string()).unwrap();
@@ -73,8 +76,13 @@ struct Client {
 
 impl Client {
     fn start(home: &Home, can_prompt: bool) -> Client {
+        Client::start_with(home, can_prompt, &[])
+    }
+
+    fn start_with(home: &Home, can_prompt: bool, env: &[(&str, &str)]) -> Client {
         let mut child = Command::new(env!("CARGO_BIN_EXE_claybroom"))
             .args(["--mcp", "--privacy", "full"])
+            .envs(env.iter().copied())
             .env("HOME", &home.root)
             .env("XDG_CONFIG_HOME", home.root.join(".config"))
             .stdin(Stdio::piped())
@@ -160,7 +168,7 @@ fn an_ai_tool_cleans_only_what_the_person_allowed() {
     assert!(c.call("commit_clean", json!({"plan_id": plan})).0, "a used plan must be refused");
 
     // 3. With the Settings switch off, nothing is removed and nobody is even asked.
-    home.allow(false);
+    home.allow(false, false);
     let (_, plan) = c.call("plan_clean", json!({"scan_id": sid, "categories": ["app_caches"]}));
     assert!(plan["confirmation"].as_str().unwrap().starts_with("off"), "{plan}");
     c.answer = json!({"action": "accept", "content": {"remove": true}});
@@ -169,7 +177,7 @@ fn an_ai_tool_cleans_only_what_the_person_allowed() {
     assert!(home.cache.join("blob").exists());
 
     // 4. Switch on: caches plus emptying the Trash, confirmed, are removed; nothing else is.
-    home.allow(true);
+    home.allow(true, false);
     let (_, plan) = c.call("plan_clean", json!({"scan_id": sid, "categories": ["app_caches", "trash"]}));
     assert_eq!(plan["to_trash"]["items"], 0, "{plan}");
     assert!(plan["delete_forever"]["items"].as_u64().unwrap() >= 2, "{plan}");
@@ -217,4 +225,35 @@ fn a_confirmed_download_goes_to_the_trash() {
     assert!(!err && res["moved_to_trash"] == 1 && res["removed"] == 1, "{res}");
     assert!(!home.download().exists());
     assert!(home.trash.join("report.pdf").exists(), "in the Trash, not deleted");
+}
+
+/// macOS: with "Let AI tools use Claybroom's Full Disk Access" on, `--mcp` pipes to a separate
+/// `--mcp-broker` process (started directly here; a real one is started by `open`), and the same
+/// tools, prompts and cleaning work through it.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_broker_serves_the_same_tools() {
+    // A short home: socket paths are capped at 104 bytes.
+    let home = Home::at(PathBuf::from(format!("/tmp/cb{}", std::process::id())));
+    home.allow(true, true);
+    let mut c = Client::start_with(&home, true, &[("CLAYBROOM_TEST_BROKER", "1"), ("CLAYBROOM_BROKER_IDLE_SECS", "3")]);
+    let (_, st) = c.call("claybroom_status", json!({}));
+    assert_eq!(st["via_claybroom_app"], true, "{st}");
+    let sid = c.scan();
+    let plan = c.plan_download(&sid);
+    let (err, res) = c.call("commit_clean", json!({"plan_id": plan}));
+    assert!(!err && res["removed"] == 0, "{res}");
+    assert_eq!(c.prompts.len(), 1, "the prompt reaches the AI tool through the broker");
+    let (_, plan) = c.call("plan_clean", json!({"scan_id": sid, "categories": ["app_caches"]}));
+    let (err, res) = c.call("commit_clean", json!({"plan_id": plan["plan_id"]}));
+    assert!(!err && res["removed"].as_u64().unwrap() >= 1, "{res}");
+    assert!(!home.cache.join("blob").exists());
+    drop(c);
+    // With the switch off, the same command serves in-process.
+    home.allow(true, false);
+    let mut c = Client::start(&home, true);
+    assert_eq!(c.call("claybroom_status", json!({})).1["via_claybroom_app"], false);
+    drop(c);
+    std::thread::sleep(std::time::Duration::from_secs(5)); // the broker exits when idle
+    assert!(!home.root.join("Library/Application Support/claybroom/broker/mcp.sock").exists(), "an idle broker cleans up");
 }

@@ -41,7 +41,7 @@ is pushed. Linux builds need GTK 3 / appindicator dev packages (list in the work
   settings) are UI. `kit.rs` = theme, fonts, icons, widgets; `illus.rs` = code-drawn animated illustrations.
 - `super_clean.rs` runs every scanner at once and splits results into "Safe to clean now" vs "Your call"
   (never pre-ticked); its "See all" reuses the existing screens with the same results.
-- `mcp.rs` (Cargo feature `mcp`, on by default): `--mcp` serves read-only scan tools with rmcp; tokio only starts in that mode. The cleaning tools (`plan_clean`/`commit_clean`/`cancel_plan`) are in `mcp_clean.rs` behind the off-by-default `mcp-clean` feature, which must stay out of releases until the ship gates in `docs/mcp-design.md` (Decisions) are met. Nothing in an MCP scan path may write to stdout (it's the protocol stream).
+- `mcp.rs` (Cargo feature `mcp`, on by default): `--mcp` serves read-only scan tools with rmcp; tokio only starts in that mode. The cleaning tools (`plan_clean`/`commit_clean`/`cancel_plan`) are in `mcp_clean.rs` behind the off-by-default `mcp-clean` feature, which must stay out of releases until the ship gates in `docs/mcp-design.md` (Decisions) are met. `mcp_broker.rs` (same feature, macOS): `--mcp` pipes to a `--mcp-broker` process started via `open` so Claybroom's own Full Disk Access applies. Nothing in an MCP scan path may write to stdout (it's the protocol stream).
 - `tray.rs` + `panel.rs`: menu-bar/tray icon; the main window turns into the panel (`--page tray`) and keeps
   running when closed. `tour.rs`: first run (macOS Full Disk Access guide). `shell.rs`: Finder Quick Action /
   Explorer menu / GNOME script and notifications.
