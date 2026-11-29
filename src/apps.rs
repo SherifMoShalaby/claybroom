@@ -286,9 +286,9 @@ pub fn uninstall(app: &App) -> Result<(), String> {
             found = mac_leftovers(&home(), &app.id, &app.name);
             &found
         };
-        trash::delete(path).map_err(|e| e.to_string())?;
+        crate::clean::remove_one(path, true)?;
         for (_, p, _) in leftovers {
-            let _ = trash::delete(p);
+            let _ = crate::clean::remove_one(p, true);
         }
         Ok(())
     }
@@ -593,7 +593,7 @@ pub fn remove(item: &StartItem) -> Result<(), String> {
     }
     if !item.on {
         if item.reg_value.is_none() {
-            trash::delete(stored_copy(&item.location)).map_err(|e| e.to_string())?;
+            crate::clean::remove_one(&stored_copy(&item.location), true)?;
         }
         store.retain(|s| s.location != item.location);
         return save_disabled(&store);
@@ -607,5 +607,5 @@ pub fn remove(item: &StartItem) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("launchctl").args(["unload", &item.location]).status();
-    trash::delete(&item.location).map_err(|e| e.to_string())
+    crate::clean::remove_one(std::path::Path::new(&item.location), true)
 }

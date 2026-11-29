@@ -1338,6 +1338,18 @@ pub(crate) fn remove_path(path: &Path, to_trash: bool, r: &mut CleanReport) {
     }
 }
 
+/// One removal through `remove_path`, for callers that want an error message instead of a report
+/// (app uninstalls, startup items).
+pub(crate) fn remove_one(path: &Path, to_trash: bool) -> Result<(), String> {
+    let mut r = CleanReport::default();
+    remove_path(path, to_trash, &mut r);
+    match () {
+        _ if r.removed == 1 => Ok(()),
+        _ if protected(path) => Err(format!("{} is a protected folder and was left alone", path.display())),
+        _ => Err(format!("Couldn't remove {}", path.display())),
+    }
+}
+
 /// Remove an item. A `keep_dir` item keeps its folder (and excluded parts) and loses the rest.
 pub fn clean_item(item: &Item, to_trash: bool, r: &mut CleanReport) {
     if !item.keep_dir || !fs::symlink_metadata(&item.path).map_or(false, |m| m.is_dir()) {
@@ -1455,6 +1467,17 @@ pub fn clean_duplicates(groups: &[DupGroup], to_trash: bool, p: &Progress) -> Cl
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remove_one_refuses_protected_folders() {
+        let p = std::env::temp_dir().join(format!("claybroom-one-{}", std::process::id()));
+        fs::write(&p, [1u8; 4]).unwrap();
+        assert_eq!(remove_one(&p, false), Ok(()));
+        assert!(!p.exists());
+        assert!(remove_one(Path::new("/"), false).unwrap_err().contains("protected"));
+        #[cfg(target_os = "macos")]
+        assert!(remove_one(Path::new("/System/Library/CoreServices/Finder.app"), true).unwrap_err().contains("protected"));
+    }
 
     #[test]
     fn caches_of_open_apps_are_found() {

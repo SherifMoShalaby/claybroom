@@ -351,13 +351,7 @@ pub fn clean(res: &PhotoResults, to_trash: bool, p: &Progress) -> crate::clean::
     for (i, ph) in sel.iter().enumerate() {
         set_frac(p, (i + 1) as f32 / sel.len().max(1) as f32);
         say(p, format!("Removing {}", ph.path.display()));
-        let ok = if to_trash { trash::delete(&ph.path).is_ok() } else { std::fs::remove_file(&ph.path).is_ok() };
-        if ok {
-            r.freed += ph.size;
-            r.removed += 1;
-        } else {
-            r.failed += 1;
-        }
+        crate::clean::remove_path(&ph.path, to_trash, &mut r);
     }
     r
 }

@@ -654,7 +654,7 @@ Built behind the off-by-default Cargo feature `mcp-clean` (`src/mcp_clean.rs`, `
 
 Tests: `tests/mcp_clean.rs` covers a "no", an unticked "yes", the switch off, single-use plans, a client without prompts, and a confirmed clean; the Trash move of a confirmed personal file is tested on Linux only. On macOS the `trash` crate asks Finder (`osascript`, output captured), so it may need Automation permission for the AI tool: **unverified**.
 
-Not built yet: MRTR (`2026-07-28` clients can't confirm personal items), `open_in_claybroom`, the GUI and scheduled job taking `clean.lock`, periodic Statistics ingest while the GUI runs, `photos::clean` through `remove_path`, the mechanics rows (added when the feature ships). Ship gates: the stable `claybroom.exe` is done (v0.1.2); the outside security review is open; the macOS Full Disk Access broker is done (below).
+Not built yet: MRTR (`2026-07-28` clients can't confirm personal items), `open_in_claybroom`, periodic Statistics ingest while the GUI runs, the mechanics rows (added when the feature ships). Ship gates: the stable `claybroom.exe` is done (v0.1.2); the outside security review is open; the macOS Full Disk Access broker is done (below).
 
 ### Full Disk Access broker status (2026-11-29)
 
@@ -671,5 +671,5 @@ Built in `src/mcp_broker.rs` (feature `mcp-clean`, macOS only), behind its own s
 ## Side findings (independent of MCP)
 
 - **Statistics bug:** app caches are counted as "Other". `stat_key` matches `"application cache"` (`src/main.rs:190`), but the category is titled `"App caches"` (`src/clean.rs:403`).
-- **Removals outside `remove_path`:** `photos::clean` deletes without `remove_path` or `protected()` (`src/photos.rs:354`), and so do app uninstall (`src/apps.rs:289-291`) and startup removal (`src/apps.rs:596`, `:610`). CLAUDE.md says all removal goes through `remove_path`.
+- ~~**Removals outside `remove_path`**~~ *Fixed 2026-11-29:* photo cleaning, app uninstalls and startup-item removal go through `clean::remove_path` (via `remove_one`).
 - **No locking on the scheduled log:** `scheduled-log.json` is read-modify-written by both the background job and the GUI without a lock (`src/schedule.rs:75-81`, `src/schedule.rs:87`, `src/schedule.rs:129`).
