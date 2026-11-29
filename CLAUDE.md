@@ -51,7 +51,7 @@ is pushed. Linux builds need GTK 3 / appindicator dev packages (list in the work
 
 - **Safety**: all removal goes through `clean::remove_path`, which refuses anything `protected()` (`/System/`,
   `/`, plus estimated Windows/Linux system dirs). Personal files go to the Trash (`trash` crate); only
-  regenerable junk is deleted for good. Nothing is removed without a confirmation. Saved passwords/autofill are
+  regenerable junk is deleted for good. Nothing is removed without a confirmation. Cleans take `clean::CleanLock` (`clean.lock`, shared by the window, the scheduled job and MCP). Saved passwords/autofill are
   never ticked for you or cleaned on a schedule; running browsers are skipped.
 - **Mechanics sheet**: cleaning rules and thresholds are described in `MECHANICS.md`; unchecked values are
   marked *estimated* (all Windows/Linux paths).

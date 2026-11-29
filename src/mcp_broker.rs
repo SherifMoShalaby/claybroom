@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 const PROTOCOL: u32 = 1;
 const IDLE_SECS: u64 = 600;
 const START_WAIT: Duration = Duration::from_secs(8);
+/// AI tools connected at once; more are turned away (each holds its own scans in memory).
+const MAX_CONNECTIONS: usize = 4;
 
 /// `<config>/claybroom/broker/mcp.sock`; the folder is private to this user (0700).
 fn socket() -> PathBuf {
@@ -169,13 +171,13 @@ pub fn serve() {
                 continue;
             };
             // Same user only, and only while the person still allows it.
-            if stream.peer_cred().map_or(true, |c| c.uid() != uid) || !schedule::read_settings().mcp_broker {
+            if stream.peer_cred().map_or(true, |c| c.uid() != uid) || live.load(Ordering::SeqCst) >= MAX_CONNECTIONS || !schedule::read_settings().mcp_broker {
                 continue;
             }
             last = Instant::now();
+            live.fetch_add(1, Ordering::SeqCst);
             let live = live.clone();
             tokio::spawn(async move {
-                live.fetch_add(1, Ordering::SeqCst);
                 let _ = session(stream).await;
                 live.fetch_sub(1, Ordering::SeqCst);
             });

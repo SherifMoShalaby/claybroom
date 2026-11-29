@@ -26,7 +26,6 @@ pub const PLAN_SECS: u64 = 600;
 pub const MAX_BYTES: u64 = 20_000_000_000;
 pub const MAX_ITEMS: usize = 2000;
 pub const COMMIT_GAP_SECS: u64 = 30;
-const LOCK_STALE_SECS: u64 = 600;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tier {
@@ -190,7 +189,7 @@ impl Server {
                 }
             }
         };
-        let _lock = Lock::take().ok_or("Claybroom is already cleaning: try again in a minute.")?;
+        let _lock = clean::CleanLock::take().ok_or("Claybroom is already cleaning: try again in a minute.")?;
         *self.clean.last_commit.lock().unwrap() = Some(Instant::now());
         let client = ctx.peer.peer_info().map(|i| i.client_info.name.clone()).unwrap_or_default();
         out(commit(plan, &s, how, &client, &a.plan_id))
@@ -421,30 +420,6 @@ fn prompt_text(entries: &[Entry], place: impl Fn(&Path) -> Option<String>) -> St
         }
     }
     lines.join("\n")
-}
-
-/// Only one clean at a time across MCP servers (`clean.lock` next to settings.json).
-/// ponytail: the GUI and the scheduled job don't take it yet; a race there only miscounts failures.
-struct Lock(PathBuf);
-
-impl Lock {
-    fn take() -> Option<Lock> {
-        let path = schedule::dir().join("clean.lock");
-        let _ = fs::create_dir_all(schedule::dir());
-        let stale = fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default().as_secs() > LOCK_STALE_SECS);
-        if stale {
-            let _ = fs::remove_file(&path);
-        }
-        let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&path).ok()?;
-        let _ = write!(f, "{}", std::process::id());
-        Some(Lock(path))
-    }
-}
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
 }
 
 #[cfg(test)]

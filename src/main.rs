@@ -1387,6 +1387,7 @@ impl Sweep {
                 let opts = schedule::browser_opts(&self.saved.settings);
                 let (cats, skipped) = clean::without_running(self.quick.as_deref().unwrap_or_default());
                 self.clean_job = Some(spawn(ctx, move || {
+                    let _lock = clean::CleanLock::wait(&p);
                     let mut r = clean::clean_categories_with(&cats, &p, &opts);
                     r.skipped = skipped;
                     Done::Quick(r)
@@ -1394,7 +1395,10 @@ impl Sweep {
             }
             Some(Confirm::Clutter) => {
                 let cats = self.clutter.clone().unwrap_or_default();
-                self.clean_job = Some(spawn(ctx, move || Done::Clutter(clean::clean_categories(&cats, &p))));
+                self.clean_job = Some(spawn(ctx, move || {
+                    let _lock = clean::CleanLock::wait(&p);
+                    Done::Clutter(clean::clean_categories(&cats, &p))
+                }));
             }
             Some(Confirm::Browsers) => {
                 let all: Vec<Category> = self
@@ -1406,6 +1410,7 @@ impl Sweep {
                 let opts = schedule::browser_opts(&self.saved.settings);
                 let (cats, skipped) = clean::without_running(&all);
                 self.clean_job = Some(spawn(ctx, move || {
+                    let _lock = clean::CleanLock::wait(&p);
                     let mut r = clean::clean_categories_with(&cats, &p, &opts);
                     r.skipped = skipped;
                     Done::Browsers(r)
@@ -1414,12 +1419,18 @@ impl Sweep {
             Some(Confirm::Duplicates) => {
                 let g = self.dups.clone().unwrap_or_default();
                 let t = self.saved.settings.dup_to_trash;
-                self.clean_job = Some(spawn(ctx, move || Done::Duplicates(clean::clean_duplicates(&g, t, &p))));
+                self.clean_job = Some(spawn(ctx, move || {
+                    let _lock = clean::CleanLock::wait(&p);
+                    Done::Duplicates(clean::clean_duplicates(&g, t, &p))
+                }));
             }
             Some(Confirm::Photos) => {
                 if let Some(res) = self.photos.clone() {
                     let t = self.saved.settings.photos_to_trash;
-                    self.clean_job = Some(spawn(ctx, move || Done::Photos(photos::clean(&res, t, &p))));
+                    self.clean_job = Some(spawn(ctx, move || {
+                        let _lock = clean::CleanLock::wait(&p);
+                        Done::Photos(photos::clean(&res, t, &p))
+                    }));
                 }
             }
             Some(Confirm::ResetStats) => self.saved.log.clear(),
@@ -1433,6 +1444,7 @@ impl Sweep {
                 let sel: Vec<apps::App> = self.apps.iter().flatten().filter(|a| a.selected).cloned().collect();
                 let stop: Vec<apps::StartItem> = self.startup.iter().flatten().filter(|i| self.super_stop.contains(&i.location)).cloned().collect();
                 self.clean_job = Some(spawn(ctx, move || {
+                    let _lock = clean::CleanLock::wait(&p);
                     let mut junk = clean::clean_categories_with(&cats, &p, &opts);
                     junk.skipped = skipped;
                     let dups = clean::clean_duplicates(&groups, s.dup_to_trash, &p);

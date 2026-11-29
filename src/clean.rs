@@ -1200,6 +1200,59 @@ pub fn scan_duplicates(folders: &[PathBuf], s: &Settings, p: &Progress) -> Vec<D
 
 // ---------- removing ----------
 
+/// Only one clean at a time across Claybroom processes (window, scheduled job, MCP servers):
+/// `clean.lock` next to settings.json holds the cleaning process's id.
+pub struct CleanLock(PathBuf);
+
+impl CleanLock {
+    pub fn take() -> Option<CleanLock> {
+        let dir = crate::schedule::dir();
+        let path = dir.join("clean.lock");
+        let _ = fs::create_dir_all(&dir);
+        if fs::read_to_string(&path).is_ok_and(|s| lock_abandoned(&s, &path)) {
+            let _ = fs::remove_file(&path);
+        }
+        let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&path).ok()?;
+        let _ = std::io::Write::write_all(&mut f, std::process::id().to_string().as_bytes());
+        Some(CleanLock(path))
+    }
+
+    /// Wait for another process's clean to finish (for the window's cleans, on their own thread).
+    pub fn wait(p: &Progress) -> CleanLock {
+        loop {
+            if let Some(l) = CleanLock::take() {
+                return l;
+            }
+            say(p, "Waiting for another clean to finish…");
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
+}
+
+impl Drop for CleanLock {
+    fn drop(&mut self) {
+        // Only remove our own lock (another process may have taken over an abandoned one).
+        if fs::read_to_string(&self.0).is_ok_and(|s| s.trim() == std::process::id().to_string()) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+}
+
+/// A lock whose process is gone. Windows can't tell cheaply, so there it expires after 10 minutes.
+fn lock_abandoned(owner: &str, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        let _ = path;
+        // SAFETY: kill with signal 0 only checks that the process exists.
+        owner.trim().parse::<i32>().map_or(true, |pid| unsafe { libc::kill(pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = owner;
+        fs::metadata(path).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default().as_secs() > 600)
+    }
+}
+
 pub(crate) fn remove_path(path: &Path, to_trash: bool, r: &mut CleanReport) {
     if protected(path) {
         r.failed += 1;

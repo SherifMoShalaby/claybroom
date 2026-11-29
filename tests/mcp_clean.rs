@@ -204,11 +204,19 @@ fn a_tool_that_cannot_ask_the_person_cleans_no_personal_files() {
     let (err, msg) = c.call("commit_clean", json!({"plan_id": plan}));
     assert!(err && msg.to_string().contains("Claybroom window"), "{msg}");
     assert!(home.download().exists());
-    // Junk alone needs no prompt, so it still works.
+    // Junk alone needs no prompt, so it still works, but not while another process cleans.
+    let lock = home.configs().into_iter().find(|d| d.join("settings.json").exists() && cfg!(target_os = "macos") == d.ends_with("Application Support/claybroom")).unwrap().join("clean.lock");
+    fs::write(&lock, std::process::id().to_string()).unwrap(); // this test process: alive
+    let (_, plan) = c.call("plan_clean", json!({"scan_id": sid, "categories": ["app_caches"]}));
+    let (err, msg) = c.call("commit_clean", json!({"plan_id": plan["plan_id"]}));
+    assert!(err && msg.to_string().contains("already cleaning"), "{msg}");
+    assert!(home.cache.join("blob").exists());
+    fs::write(&lock, "999999").unwrap(); // a process that's gone: its lock is taken over
     let (_, plan) = c.call("plan_clean", json!({"scan_id": sid, "categories": ["app_caches"]}));
     let (err, res) = c.call("commit_clean", json!({"plan_id": plan["plan_id"]}));
     assert!(!err && res["removed"].as_u64().unwrap() >= 1, "{res}");
     assert!(!home.cache.join("blob").exists());
+    assert!(!lock.exists(), "the lock is released after the clean");
 }
 
 /// A confirmed personal file goes to the Trash. Linux only: there the Trash follows $HOME, while on
@@ -248,6 +256,16 @@ fn the_broker_serves_the_same_tools() {
     let (err, res) = c.call("commit_clean", json!({"plan_id": plan["plan_id"]}));
     assert!(!err && res["removed"].as_u64().unwrap() >= 1, "{res}");
     assert!(!home.cache.join("blob").exists());
+    // At most 4 AI tools at once: a fifth is served in-process instead.
+    let env = [("CLAYBROOM_TEST_BROKER", "1"), ("CLAYBROOM_BROKER_IDLE_SECS", "3")];
+    let mut more: Vec<Client> = (0..3).map(|_| Client::start_with(&home, true, &env)).collect();
+    for m in &mut more {
+        assert_eq!(m.call("claybroom_status", json!({})).1["via_claybroom_app"], true);
+    }
+    let mut fifth = Client::start_with(&home, true, &env);
+    assert_eq!(fifth.call("claybroom_status", json!({})).1["via_claybroom_app"], false);
+    drop(fifth);
+    drop(more);
     drop(c);
     // With the switch off, the same command serves in-process.
     home.allow(true, false);

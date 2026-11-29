@@ -102,6 +102,8 @@ pub(crate) fn append_log(name: &str, entries: Vec<(u64, String, u64, u64)>) {
 
 /// `claybroom --scheduled-clean`: clean the browsers that are due and closed, empty old Trash.
 pub fn run_scheduled() {
+    // Something else is cleaning (the window or an AI tool): try again next hour.
+    let Some(_lock) = clean::CleanLock::take() else { return };
     let s: Settings = read_json("settings.json");
     let mut last = last_runs();
     let mut log: Vec<(u64, String, u64, u64)> = read_json("scheduled-log.json");
