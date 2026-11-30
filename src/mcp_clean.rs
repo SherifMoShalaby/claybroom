@@ -9,9 +9,11 @@
 //!   Photos-library photos are never cleaned here.
 use crate::mcp::{Found, Out, Server, out, slug, text, token, unknown};
 use crate::{clean, schedule};
+use rmcp::handler::server::tool::{InputResponses, RequestState};
 use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock, ElicitRequest, ElicitRequestParams, ElicitationSchema, InputRequest, InputRequests, InputRequiredResult, ProtocolVersion};
 use rmcp::service::RequestContext;
-use rmcp::{RoleServer, tool, tool_router};
+use rmcp::{ErrorData, RoleServer, tool, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -93,6 +95,9 @@ struct Plan {
     scan_id: String,
     made: Instant,
     entries: Vec<Entry>,
+    /// A 2026-07-28 client was sent the confirmation form for this plan (MRTR); only then does a
+    /// retry with the person's answer count.
+    asked: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -151,49 +156,25 @@ impl Server {
         let id = format!("plan_{}", token());
         let mut plans = self.clean.plans.lock().unwrap();
         plans.retain(|_, p| p.made.elapsed().as_secs() < PLAN_SECS);
-        plans.insert(id.clone(), Plan { scan_id: a.scan_id, made: Instant::now(), entries });
+        plans.insert(id.clone(), Plan { scan_id: a.scan_id, made: Instant::now(), entries, asked: false });
         let mut v = v;
         v["plan_id"] = json!(id);
         out(v)
     }
 
     #[tool(description = "Carry out a plan from plan_clean (once). Every item is checked again first. Junk is deleted; personal files go to the Trash. If the plan has personal files, the Trash or browser history or cookies, the person is asked to confirm in a prompt; without a yes nothing is removed.", annotations(destructive_hint = true, idempotent_hint = true, open_world_hint = false))]
-    async fn commit_clean(&self, Parameters(a): Parameters<PlanRef>, ctx: RequestContext<RoleServer>) -> Out {
-        // Single use: a plan is gone once it's tried.
-        let plan = self.clean.plans.lock().unwrap().remove(&a.plan_id).ok_or("Unknown, used or expired plan_id: make a new plan.")?;
-        if plan.made.elapsed().as_secs() >= PLAN_SECS {
-            return Err("This plan expired: make a new one.".into());
-        }
-        if !self.scans.lock().unwrap().contains_key(&plan.scan_id) {
-            return Err("The plan's scan was replaced by a newer one: plan again from the new scan.".into());
-        }
-        let s = schedule::read_settings();
-        if !s.mcp_clean {
-            return Err("Cleaning by AI tools is off. The person can turn it on in Claybroom › Settings › General › \"Let AI tools clean junk\". Until then, the person can clean in the Claybroom window.".into());
-        }
-        if let Some(t) = *self.clean.last_commit.lock().unwrap()
-            && t.elapsed().as_secs() < COMMIT_GAP_SECS
-        {
-            return Err(format!("One clean per {COMMIT_GAP_SECS} seconds: try again shortly."));
-        }
-        let how = if plan.entries.iter().all(|e| e.tier == Tier::Junk) {
-            "setting"
-        } else {
-            let msg = prompt_text(&plan.entries, |p| self.place(p));
-            match ctx.peer.elicit_with_timeout::<Confirm>(msg, Some(Duration::from_secs(300))).await {
-                Ok(Some(Confirm { remove: true })) => "prompt",
-                Ok(_) | Err(rmcp::service::ElicitationError::UserDeclined) | Err(rmcp::service::ElicitationError::UserCancelled) => {
-                    return out(json!({ "removed": 0, "message": "The person didn't confirm, so nothing was removed." }));
-                }
-                Err(_) => {
-                    return Err("This needs the person's yes, but this AI tool can't show a confirmation prompt (MCP elicitation). Nothing was removed: the person can clean these in the Claybroom window.".into());
-                }
-            }
-        };
-        let _lock = clean::CleanLock::take().ok_or("Claybroom is already cleaning: try again in a minute.")?;
-        *self.clean.last_commit.lock().unwrap() = Some(Instant::now());
-        let client = ctx.peer.peer_info().map(|i| i.client_info.name.clone()).unwrap_or_default();
-        out(commit(plan, &s, how, &client, &a.plan_id))
+    async fn commit_clean(
+        &self,
+        Parameters(a): Parameters<PlanRef>,
+        RequestState(state): RequestState,
+        InputResponses(answers): InputResponses,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        Ok(match self.commit_clean_inner(&a.plan_id, state, answers, &ctx).await {
+            Ok(Reply::Done(text)) => CallToolResult::success(vec![ContentBlock::text(text)]).into(),
+            Ok(Reply::Ask(form)) => form.into(),
+            Err(text) => CallToolResult::error(vec![ContentBlock::text(text)]).into(),
+        })
     }
 
     #[tool(description = "Throw away a plan from plan_clean without cleaning.", annotations(idempotent_hint = true, open_world_hint = false))]
@@ -213,6 +194,109 @@ fn allowed_together(entries: &[Entry]) -> Result<(), String> {
         return Err(format!("Too much for one plan (limit {} and {MAX_ITEMS} items): select less, or use the Claybroom window.", clean::fmt_size(MAX_BYTES)));
     }
     Ok(())
+}
+
+/// What commit_clean answers: a finished result, or (2026-07-28 clients) the confirmation form.
+enum Reply {
+    Done(String),
+    Ask(InputRequiredResult),
+}
+
+const NO_PROMPT: &str = "This needs the person's yes, but this AI tool can't show a confirmation prompt (MCP elicitation). Nothing was removed: the person can clean these in the Claybroom window.";
+const NOT_CONFIRMED: &str = "The person didn't confirm, so nothing was removed.";
+
+impl Server {
+    async fn commit_clean_inner(&self, plan_id: &str, state: Option<String>, answers: Option<rmcp::model::InputResponses>, ctx: &RequestContext<RoleServer>) -> Result<Reply, String> {
+        let done = |v: Value| Ok(Reply::Done(serde_json::to_string(&v).unwrap_or_default()));
+        // Any failure below uses the plan up: the agent has to plan again.
+        let take = || self.clean.plans.lock().unwrap().remove(plan_id);
+        {
+            let plans = self.clean.plans.lock().unwrap();
+            let plan = plans.get(plan_id).ok_or("Unknown, used or expired plan_id: make a new plan.")?;
+            let (expired, scan_id) = (plan.made.elapsed().as_secs() >= PLAN_SECS, plan.scan_id.clone());
+            drop(plans);
+            if expired {
+                take();
+                return Err("This plan expired: make a new one.".into());
+            }
+            if !self.scans.lock().unwrap().contains_key(&scan_id) {
+                take();
+                return Err("The plan's scan was replaced by a newer one: plan again from the new scan.".into());
+            }
+        }
+        let s = schedule::read_settings();
+        if !s.mcp_clean {
+            take();
+            return Err("Cleaning by AI tools is off. The person can turn it on in Claybroom › Settings › General › \"Let AI tools clean junk\". Until then, the person can clean in the Claybroom window.".into());
+        }
+        if let Some(t) = *self.clean.last_commit.lock().unwrap()
+            && t.elapsed().as_secs() < COMMIT_GAP_SECS
+        {
+            take();
+            return Err(format!("One clean per {COMMIT_GAP_SECS} seconds: try again shortly."));
+        }
+        let needs_person = self.clean.plans.lock().unwrap().get(plan_id).is_some_and(|p| p.entries.iter().any(|e| e.tier != Tier::Junk));
+        let mrtr = ctx.protocol_version().is_some_and(|v| v >= ProtocolVersion::V_2026_07_28);
+        let how = if !needs_person {
+            "setting"
+        } else if mrtr {
+            // 2026-07-28: no server-to-client requests. First call: send the form and keep the plan;
+            // the client retries with the person's answer (multi round-trip request).
+            match state {
+                None => {
+                    let can_ask = ctx.client_capabilities().is_some_and(|c| c.elicitation.is_some());
+                    if !can_ask {
+                        take();
+                        return Err(NO_PROMPT.into());
+                    }
+                    let mut plans = self.clean.plans.lock().unwrap();
+                    let Some(plan) = plans.get_mut(plan_id) else { return Err("Unknown, used or expired plan_id: make a new plan.".into()) };
+                    plan.asked = true;
+                    let msg = prompt_text(&plan.entries, |p| self.place(p));
+                    let schema = ElicitationSchema::from_type::<Confirm>().map_err(|e| e.to_string())?;
+                    let mut ask = InputRequests::new();
+                    ask.insert("confirm".into(), InputRequest::Elicitation(ElicitRequest::new(ElicitRequestParams::FormElicitationParams { meta: None, message: msg, requested_schema: schema })));
+                    return Ok(Reply::Ask(InputRequiredResult::new(Some(ask), Some(plan_id.to_string()))));
+                }
+                Some(st) => {
+                    // The echoed state is untrusted: it must name this plan, and this plan must
+                    // have been sent the form. The answer counts only as the protocol's inputResponses.
+                    let plan = take().ok_or("Unknown, used or expired plan_id: make a new plan.")?;
+                    if st != plan_id || !plan.asked {
+                        return Err("This confirmation doesn't belong to this plan: nothing was removed. Make a new plan.".into());
+                    }
+                    if !accepted(answers.as_ref()) {
+                        return done(json!({ "removed": 0, "message": NOT_CONFIRMED }));
+                    }
+                    return self.run(plan, &s, "prompt", ctx, plan_id);
+                }
+            }
+        } else {
+            // Older clients: ask through a server-to-client request while the call waits.
+            let plan = take().ok_or("Unknown, used or expired plan_id: make a new plan.")?;
+            let msg = prompt_text(&plan.entries, |x| self.place(x));
+            return match ctx.peer.elicit_with_timeout::<Confirm>(msg, Some(Duration::from_secs(300))).await {
+                Ok(Some(Confirm { remove: true })) => self.run(plan, &s, "prompt", ctx, plan_id),
+                Ok(_) | Err(rmcp::service::ElicitationError::UserDeclined) | Err(rmcp::service::ElicitationError::UserCancelled) => done(json!({ "removed": 0, "message": NOT_CONFIRMED })),
+                Err(_) => Err(NO_PROMPT.into()),
+            };
+        };
+        let plan = take().ok_or("Unknown, used or expired plan_id: make a new plan.")?;
+        self.run(plan, &s, how, ctx, plan_id)
+    }
+
+    /// Clean a confirmed plan under the clean lock.
+    fn run(&self, plan: Plan, s: &clean::Settings, how: &str, ctx: &RequestContext<RoleServer>, plan_id: &str) -> Result<Reply, String> {
+        let _lock = clean::CleanLock::take().ok_or("Claybroom is already cleaning: try again in a minute.")?;
+        *self.clean.last_commit.lock().unwrap() = Some(Instant::now());
+        let client = ctx.client_info().map(|i| i.name).unwrap_or_default();
+        Ok(Reply::Done(serde_json::to_string(&commit(plan, s, how, &client, plan_id)).unwrap_or_default()))
+    }
+}
+
+/// Only an accepted form with `remove: true` counts as the person's yes.
+fn accepted(answers: Option<&rmcp::model::InputResponses>) -> bool {
+    answers.and_then(|a| a.get("confirm")).is_some_and(|r| r["action"] == "accept" && r["content"]["remove"] == true)
 }
 
 fn confirmation(entries: &[Entry], allowed: bool) -> &'static str {

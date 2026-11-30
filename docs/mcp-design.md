@@ -654,7 +654,7 @@ Built behind the off-by-default Cargo feature `mcp-clean` (`src/mcp_clean.rs`, `
 
 Tests: `tests/mcp_clean.rs` covers a "no", an unticked "yes", the switch off, single-use plans, a client without prompts, and a confirmed clean; the Trash move of a confirmed personal file is tested on Linux only. On macOS the `trash` crate asks Finder (`osascript`, output captured), so it may need Automation permission for the AI tool: **unverified**.
 
-Not built yet: MRTR (`2026-07-28` clients can't confirm personal items), `open_in_claybroom`, periodic Statistics ingest while the GUI runs, the mechanics rows (added when the feature ships). Ship gates: the stable `claybroom.exe` is done (v0.1.2); the outside security review is open; the macOS Full Disk Access broker is done (below).
+MRTR is built (2026-11-30): a `2026-07-28` client's `commit_clean` gets an `input_required` result with the confirmation form and the plan id as `requestState`; only a retry for a plan that was sent the form, with `inputResponses.confirm` accepted and `remove: true`, cleans. Not built yet: `open_in_claybroom`, periodic Statistics ingest while the GUI runs, the mechanics rows (added when the feature ships). Ship gates: the stable `claybroom.exe` is done (v0.1.2); the outside security review is open; the macOS Full Disk Access broker is done (below).
 
 ### Full Disk Access broker status (2026-11-29)
 

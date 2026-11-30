@@ -74,6 +74,8 @@ struct Client {
     n: u64,
     /// The server's reply to `initialize`.
     init: Value,
+    /// A 2026-07-28 client: no `initialize`; this goes in every request's `_meta`.
+    meta: Option<Value>,
     answer: Value,
     prompts: Vec<String>,
 }
@@ -84,9 +86,10 @@ impl Client {
         Client::start_as(home, can_prompt, "full", &[])
     }
 
+    /// `privacy` "2026" starts a 2026-07-28 client (full privacy).
     fn start_as(home: &Home, can_prompt: bool, privacy: &str, env: &[(&str, &str)]) -> Client {
         let mut child = Command::new(env!("CARGO_BIN_EXE_claybroom"))
-            .args(["--mcp", "--privacy", privacy])
+            .args(["--mcp", "--privacy", if privacy == "2026" { "full" } else { privacy }])
             .envs(env.iter().copied())
             .env("HOME", &home.root)
             .env("XDG_CONFIG_HOME", home.root.join(".config"))
@@ -97,14 +100,27 @@ impl Client {
             .expect("start claybroom --mcp");
         let stdin = child.stdin.take().unwrap();
         let lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        let mut c = Client { child, stdin, lines, n: 0, init: Value::Null, answer: json!({"action": "decline"}), prompts: vec![] };
         let caps = if can_prompt { json!({"elicitation": {}}) } else { json!({}) };
+        let meta = (privacy == "2026").then(|| {
+            json!({
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": caps,
+                "io.modelcontextprotocol/clientInfo": {"name": "test-2026", "version": "1"}
+            })
+        });
+        let mut c = Client { child, stdin, lines, n: 0, init: Value::Null, meta, answer: json!({"action": "decline"}), prompts: vec![] };
+        if c.meta.is_some() {
+            return c;
+        }
         c.init = c.ask("initialize", json!({"protocolVersion": "2025-11-25", "capabilities": caps, "clientInfo": {"name": "test", "version": "1"}}));
         writeln!(c.stdin, "{}", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
         c
     }
 
-    fn ask(&mut self, method: &str, params: Value) -> Value {
+    fn ask(&mut self, method: &str, mut params: Value) -> Value {
+        if let Some(m) = &self.meta {
+            params["_meta"] = m.clone();
+        }
         self.n += 1;
         writeln!(self.stdin, "{}", json!({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params})).unwrap();
         loop {
@@ -316,4 +332,55 @@ fn the_broker_serves_the_same_tools() {
     drop(c);
     std::thread::sleep(std::time::Duration::from_secs(5)); // the broker exits when idle
     assert!(!home.root.join("Library/Application Support/claybroom/broker/mcp.sock").exists(), "an idle broker cleans up");
+}
+
+/// A 2026-07-28 client can't be asked mid-call, so the confirmation comes back as an
+/// "input required" result (MRTR) and the client retries with the person's answer.
+#[cfg(feature = "mcp-clean")]
+#[test]
+fn a_2026_client_confirms_by_retrying_with_the_answer() {
+    let home = Home::new("mcp-mrtr");
+    let mut c = Client::start_as(&home, true, "2026", &[]);
+    let sid = c.scan();
+    // First call: the form, not a clean.
+    let commit = |c: &mut Client, plan: &Value, extra: Value| {
+        let mut p = json!({"name": "commit_clean", "arguments": {"plan_id": plan}});
+        if let Value::Object(m) = extra {
+            p.as_object_mut().unwrap().extend(m);
+        }
+        c.ask("tools/call", p)
+    };
+    let plan = c.plan_download(&sid);
+    let r = commit(&mut c, &plan, json!({}));
+    assert_eq!(r["resultType"], "input_required", "{r}");
+    assert!(r["inputRequests"]["confirm"]["params"]["message"].as_str().unwrap().contains("move to the Trash: 1 item"), "{r}");
+    let state = r["requestState"].clone();
+    // The person declines: nothing removed.
+    let r = commit(&mut c, &plan, json!({"requestState": state, "inputResponses": {"confirm": {"action": "decline"}}}));
+    assert!(r["content"][0]["text"].as_str().unwrap().contains("didn't confirm"), "{r}");
+    assert!(home.download().exists());
+
+    // A retry that was never sent the form doesn't count, even with "accept".
+    let plan = c.plan_download(&sid);
+    let r = commit(&mut c, &plan, json!({"requestState": plan.clone(), "inputResponses": {"confirm": {"action": "accept", "content": {"remove": true}}}}));
+    assert_eq!(r["isError"], true, "{r}");
+    assert!(home.download().exists());
+
+    // The person accepts emptying the Trash: it's emptied.
+    let (_, plan) = c.call("plan_clean", json!({"scan_id": sid, "categories": ["trash"]}));
+    let plan = plan["plan_id"].clone();
+    let r = commit(&mut c, &plan, json!({}));
+    let state = r["requestState"].clone();
+    let r = commit(&mut c, &plan, json!({"requestState": state, "inputResponses": {"confirm": {"action": "accept", "content": {"remove": true}}}}));
+    assert_ne!(r["isError"], true, "{r}");
+    assert!(!home.trash.join("old.txt").exists());
+    drop(c);
+
+    // A 2026 client that can't show forms gets a refusal, and nothing is removed.
+    let mut c = Client::start_as(&home, false, "2026", &[]);
+    let sid = c.scan();
+    let plan = c.plan_download(&sid);
+    let r = commit(&mut c, &plan, json!({}));
+    assert!(r["isError"] == true && r["content"][0]["text"].as_str().unwrap().contains("can't show a confirmation prompt"), "{r}");
+    assert!(home.download().exists());
 }
