@@ -104,7 +104,7 @@ cargo build --release --features mcp-clean
 ./target/release/claybroom --mcp             # speaks MCP on stdin/stdout
 ```
 
-- `tests/mcp_clean.rs` drives the server like an AI tool. It covers:
+- `tests/mcp_clean.rs` drives the server like an AI tool, on macOS, Linux and Windows (`claybroom.exe --mcp` over stdio passed on `windows-latest` in CI run 46373404281). It covers:
   - a declined prompt, and an accepted prompt with `remove: false`;
   - the switch off, and a reused plan;
   - a client without prompts;

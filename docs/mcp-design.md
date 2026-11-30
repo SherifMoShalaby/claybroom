@@ -162,11 +162,12 @@ stdio only, launched as `claybroom --mcp`, with an early return in `main()` next
 Logs go to stderr only, which the `2026-07-28` revision recommends anyway, since it deprecates
 the Logging feature.
 
-**Windows caveat (unverified).** The binary is built with `windows_subsystem = "windows"`
+**Windows: verified over stdio (2026-11-30).** The binary is built with `windows_subsystem = "windows"`
 (`src/main.rs:2`). Rust's `std::io::stdin/stdout` use `GetStdHandle`, which returns the pipes a
-parent passes with `STARTF_USESTDHANDLES`, as Node's `child_process` and Rust's `Command` do. So
-stdio should work, but this must be tested on Windows with a real client before release. The
-fallback is a tiny console-subsystem `claybroom-mcp.exe` shim.
+parent passes with `STARTF_USESTDHANDLES`, as Node's `child_process` and Rust's `Command` do, so
+stdio works: CI run 46373404281 (`windows-latest`) drove `claybroom.exe --mcp` through all four
+stdio tests in `tests/mcp_clean.rs`, including cleaning and the `2026-07-28` MRTR flow. No
+console-subsystem shim is needed. Not yet tried with a real AI tool on Windows.
 
 **Linux note.** The binary links GTK (`Cargo.toml`, `gtk = "0.19"`), so the shared libraries must
 be present even in `--mcp` mode. GTK is never initialised there.
@@ -554,7 +555,7 @@ worth it if blind spots turn out to matter in practice.
    - a `2026-07-28` `server/discover` request.
 
    It asserts that the temp files are gone or in the sandbox's Trash, that the audit line exists, and that **every line on stdout parses as JSON-RPC**, which catches the stdout leaks from §1.6. It needs no network.
-3. **Windows stdio smoke test** (CI, `windows-latest`): spawn the release exe from a small Node or PowerShell script with piped stdio, then send `initialize` and `tools/list`. This settles the `windows_subsystem` question (§2).
+3. **Windows stdio test** (CI, `windows-latest`): *done.* `tests/mcp_clean.rs` runs on Windows too, using the debug-only `CLAYBROOM_TEST_HOME` (Windows ignores `HOME`/`USERPROFILE`), and passed in CI run 46373404281. This settles the `windows_subsystem` question (§2).
 4. **Mechanics check.**
    - Add rows to `mechanics.json`: "mcp tier junk", "mcp tier needs a person", "mcp never", "mcp plan lifetime", "mcp per-commit limit", "mcp personal files to Trash".
    - `mechanics::measure()` (`src/mechanics.rs:75`) measures them by running the MCP gate on sample items in `scratch()` folders, as it already does for the cleaning rules.
@@ -587,7 +588,7 @@ worth it if blind spots turn out to matter in practice.
 - **New deps:** `rmcp` (=3.12.0, trimmed features), `tokio` (rt, io-std, time, macros), `schemars`. That is 43 new crates (measured).
 - **Risks:**
   - binary size and compile time;
-  - Windows stdio (unverified);
+  - Windows stdio (verified in CI run 46373404281);
   - the FDA blind spot confuses people;
   - privacy expectations (README promise).
 
