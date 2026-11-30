@@ -141,6 +141,12 @@ pub struct Settings {
     /// Settings › General (macOS): AI tools' scans run in a Claybroom process started by macOS,
     /// so Claybroom's Full Disk Access applies instead of the AI tool's. Off by default.
     pub mcp_broker: bool,
+    /// Settings › AI tools: answer AI tools at all (`claybroom --mcp`). On by default; when off,
+    /// only `claybroom_status` answers, and it says so.
+    pub mcp_enabled: bool,
+    /// Settings › AI tools: what AI tools see when their setup passes no `--privacy`:
+    /// 0 sizes and counts only, 1 names and `~/` locations (default), 2 full paths.
+    pub mcp_privacy: u8,
 }
 
 pub const TRASH_DAYS: [u64; 5] = [1, 3, 7, 14, 30];
@@ -181,6 +187,8 @@ impl Default for Settings {
             folder_action: true,
             mcp_clean: false,
             mcp_broker: false,
+            mcp_enabled: true,
+            mcp_privacy: 1,
         }
     }
 }

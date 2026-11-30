@@ -57,7 +57,13 @@ impl Home {
 
     /// Settings › "Let AI tools clean junk", as the app would save it.
     fn allow(&self, on: bool, broker: bool) {
-        let s = json!({ "scan_system": false, "scan_external": false, "scan_large_files": false, "mcp_clean": on, "mcp_broker": broker });
+        self.settings(json!({ "mcp_clean": on, "mcp_broker": broker }));
+    }
+
+    /// Write settings.json: scans stay inside the test home, plus `extra`.
+    fn settings(&self, extra: Value) {
+        let mut s = json!({ "scan_system": false, "scan_external": false, "scan_large_files": false });
+        s.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         for d in self.configs() {
             fs::create_dir_all(&d).unwrap();
             fs::write(d.join("settings.json"), s.to_string()).unwrap();
@@ -98,7 +104,12 @@ impl Client {
     /// `privacy` "2026" starts a 2026-07-28 client (full privacy).
     fn start_as(home: &Home, can_prompt: bool, privacy: &str, env: &[(&str, &str)]) -> Client {
         let mut child = Command::new(env!("CARGO_BIN_EXE_claybroom"))
-            .args(["--mcp", "--privacy", if privacy == "2026" { "full" } else { privacy }])
+            .arg("--mcp")
+            .args(match privacy {
+                "" => vec![], // no --privacy: Settings › AI tools decides
+                "2026" => vec!["--privacy", "full"],
+                p => vec!["--privacy", p],
+            })
             .envs(env.iter().copied())
             .env("CLAYBROOM_TEST_HOME", &home.root)
             .env("HOME", &home.root)
@@ -403,4 +414,27 @@ fn a_2026_client_confirms_by_retrying_with_the_answer() {
     let r = commit(&mut c, &plan, json!({}));
     assert!(r["isError"] == true && r["content"][0]["text"].as_str().unwrap().contains("can't show a confirmation prompt"), "{r}");
     assert!(home.download().exists());
+}
+
+/// Settings › AI tools: turning AI tools off leaves only a status that says so, and with no
+/// --privacy in the AI tool's setup the privacy chosen in Settings applies.
+#[test]
+fn settings_decide_whether_and_what_ai_tools_see() {
+    let home = Home::new("mcp-settings");
+    home.settings(json!({ "mcp_enabled": false }));
+    let mut c = Client::start_as(&home, false, "", &[]);
+    let tools = c.ask("tools/list", json!({}));
+    let names: Vec<&str> = tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["claybroom_status"]);
+    let (_, st) = c.call("claybroom_status", json!({}));
+    assert_eq!(st["enabled"], false, "{st}");
+    // Turned back on: the very same server answers again (checked on every request).
+    home.settings(json!({ "mcp_privacy": 0 }));
+    assert!(c.ask("tools/list", json!({}))["tools"].as_array().unwrap().len() >= 10);
+    let (_, st) = c.call("claybroom_status", json!({}));
+    assert_eq!(st["enabled"], true);
+    drop(c);
+    // A fresh server with no --privacy uses Settings: 0 is sizes and counts only.
+    let mut c = Client::start_as(&home, false, "", &[]);
+    assert_eq!(c.call("claybroom_status", json!({})).1["privacy"], "minimal");
 }

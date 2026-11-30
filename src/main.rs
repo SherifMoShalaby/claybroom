@@ -80,7 +80,7 @@ fn main() -> eframe::Result {
     // `--mcp [--privacy minimal|names|full]`: serve MCP on stdin/stdout for AI tools, no window.
     #[cfg(feature = "mcp")]
     if args.iter().any(|a| a == "--mcp") {
-        let privacy = mcp::Privacy::parse(args.iter().position(|a| a == "--privacy").and_then(|i| args.get(i + 1)).map(String::as_str));
+        let privacy = mcp::Privacy::chosen(args.iter().position(|a| a == "--privacy").and_then(|i| args.get(i + 1)).map(String::as_str));
         #[cfg(all(feature = "mcp-clean", target_os = "macos"))]
         if mcp_broker::pipe(privacy) {
             return Ok(());
@@ -353,6 +353,8 @@ struct Sweep {
     super_ready: bool,
     super_picks: super_clean::Picks,
     super_stop: HashSet<String>,
+    /// Settings › AI tools: which setup snippet was just copied, and when (for "Copied").
+    ai_copied: Option<(usize, f64)>,
     /// One progress per Super Clean step (they run at the same time).
     super_steps: Vec<Progress>,
     /// Held while busy: keeps macOS from throttling a hidden window's work.
@@ -532,6 +534,7 @@ impl Sweep {
             super_ready: false,
             super_picks: Default::default(),
             super_stop: HashSet::new(),
+            ai_copied: None,
             super_steps: vec![],
             awake: None,
             update_job: None,

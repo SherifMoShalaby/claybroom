@@ -246,7 +246,7 @@
     {
       "name": "settings tabs",
       "group": "layout",
-      "value": "General, Scanning, Browser Cleaning, Trash, Alerts, About, Privacy",
+      "value": "General, Scanning, Browser Cleaning, Trash, Alerts, About, Privacy, AI tools",
       "source": "Claybroom default"
     },
     {

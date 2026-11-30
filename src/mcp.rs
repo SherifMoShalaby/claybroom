@@ -49,6 +49,14 @@ impl Privacy {
             _ => Privacy::Names,
         }
     }
+
+    /// The `--privacy` argument if the AI tool's setup gives one, else Settings › AI tools.
+    pub fn chosen(arg: Option<&str>) -> Privacy {
+        match arg {
+            Some(a) => Privacy::parse(Some(a)),
+            None => [Privacy::Minimal, Privacy::Names, Privacy::Full][schedule::read_settings().mcp_privacy.min(2) as usize],
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema, Clone, Copy, PartialEq, Debug)]
@@ -189,7 +197,12 @@ impl Server {
     #[tool(description = "Claybroom's version, the operating system, the privacy mode, whether this process has macOS Full Disk Access (without it the Trash, Mail downloads and Safari data can't be seen), and the scans held.", annotations(read_only_hint = true, open_world_hint = false))]
     fn claybroom_status(&self) -> Out {
         let scans: Vec<Value> = self.scans.lock().unwrap().iter().map(|(id, s)| json!({"scan_id": id, "scope": format!("{:?}", s.scope).to_lowercase(), "done": s.found.lock().unwrap().is_some()})).collect();
+        let s = schedule::read_settings();
+        if !s.mcp_enabled {
+            return out(json!({ "enabled": false, "message": "AI tools are turned off in Claybroom › Settings › AI tools. The person can turn them on there." }));
+        }
         out(json!({
+            "enabled": true,
             "version": env!("CARGO_PKG_VERSION"),
             "os": std::env::consts::OS,
             "full_disk_access": if cfg!(target_os = "macos") { json!(!clean::needs_full_disk_access()) } else { Value::Null },
@@ -378,15 +391,25 @@ impl Server {
 }
 
 impl Server {
-    fn routes() -> rmcp::handler::server::router::tool::ToolRouter<Self> {
+    /// The tools, checked against Settings › AI tools on every request: when the person turned AI
+    /// tools off, only claybroom_status answers (and says so).
+    fn routes(&self) -> rmcp::handler::server::router::tool::ToolRouter<Self> {
         #[cfg(feature = "mcp-clean")]
-        return Self::tool_router() + Self::clean_router();
+        let mut r = Self::tool_router() + Self::clean_router();
         #[cfg(not(feature = "mcp-clean"))]
-        Self::tool_router()
+        let mut r = Self::tool_router();
+        if !schedule::read_settings().mcp_enabled {
+            for t in r.list_all() {
+                if t.name != "claybroom_status" {
+                    r.remove_route(&t.name);
+                }
+            }
+        }
+        r
     }
 }
 
-#[tool_handler(router = Self::routes())]
+#[tool_handler(router = self.routes())]
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())

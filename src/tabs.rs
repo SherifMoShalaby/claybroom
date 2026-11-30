@@ -66,7 +66,7 @@ fn info_line(ui: &mut egui::Ui, label: &str, value: impl Into<String>) {
     ui.add_space(4.0);
 }
 
-pub const SETTINGS_TABS: [(Icon, &str); 7] = [
+pub const SETTINGS_TABS: [(Icon, &str); 8] = [
     (Icon::Monitor, "General"),
     (Icon::Quick, "Scanning"),
     (Icon::Globe, "Browser Cleaning"),
@@ -74,7 +74,22 @@ pub const SETTINGS_TABS: [(Icon, &str); 7] = [
     (Icon::Check, "Alerts"),
     (Icon::Stats, "About"),
     (Icon::Shield, "Privacy"),
+    (Icon::Sparkle, "AI tools"),
 ];
+
+/// Settings › AI tools: how to add Claybroom to each AI tool, for this copy of the app.
+/// (tool, where it goes, what to paste)
+pub fn ai_setup(exe: &str) -> Vec<(&'static str, &'static str, String)> {
+    // JSON string escaping also suits TOML basic strings (backslashes and quotes in Windows paths).
+    let q = serde_json::to_string(exe).unwrap_or_default();
+    let json = format!("{{\n  \"mcpServers\": {{\n    \"claybroom\": {{ \"command\": {q}, \"args\": [\"--mcp\"] }}\n  }}\n}}");
+    vec![
+        ("Claude Code", "Run in a terminal", format!("claude mcp add --transport stdio --scope user claybroom -- {q} --mcp")),
+        ("Claude Desktop", "Settings › Developer › Edit Config (claude_desktop_config.json)", json.clone()),
+        ("Codex", "~/.codex/config.toml", format!("[mcp_servers.claybroom]\ncommand = {q}\nargs = [\"--mcp\"]")),
+        ("Cursor", "~/.cursor/mcp.json", json),
+    ]
+}
 
 impl Sweep {
     // ---------- Analyze photos ----------
@@ -847,7 +862,7 @@ impl Sweep {
     // ---------- Settings window ----------
 
     pub fn settings_page(&mut self, ui: &mut egui::Ui) {
-        const TABS: [(Icon, &str); 7] = SETTINGS_TABS;
+        const TABS: [(Icon, &str); 8] = SETTINGS_TABS;
         egui::Frame::new()
             .fill(kit::bg())
             .corner_radius(CornerRadius::same(12))
@@ -914,18 +929,6 @@ impl Sweep {
                 ui.add_space(6.0);
                 let menu = if cfg!(target_os = "macos") { "Finder's right-click menu (Quick Actions)" } else if cfg!(windows) { "File Explorer's right-click menu" } else { "GNOME Files' right-click menu (Scripts)" };
                 kit::tick(ui, &mut s.folder_action, format!("Add \"{}\" to {menu}", crate::shell::FOLDER_ACTION));
-                #[cfg(feature = "mcp-clean")]
-                {
-                    ui.add_space(6.0);
-                    kit::tick(ui, &mut s.mcp_clean, "Let AI tools clean junk (claybroom --mcp)");
-                    ui.label(muted("Caches, logs and developer leftovers only. Personal files, the Trash and browser data still need your \"yes\" in the AI tool each time; passwords, apps and startup items are never cleaned by AI tools."));
-                    #[cfg(target_os = "macos")]
-                    {
-                        ui.add_space(6.0);
-                        kit::tick(ui, &mut s.mcp_broker, "Let AI tools use Claybroom's Full Disk Access");
-                        ui.label(muted("AI tools' scans then see the Trash, Mail downloads and Safari data. Any app you run could use this too, so leave it off unless you use Claybroom with an AI tool."));
-                    }
-                }
                 // Appearance: the warm look, following the system's light/dark or fixed.
                 section(ui, "Appearance");
                 ui.horizontal(|ui| {
@@ -1184,6 +1187,7 @@ impl Sweep {
                     ui.label(RichText::new("No subscription, no licence key, no account. Every feature is unlocked.").size(16.0));
                 });
             }
+            7 => self.ai_tools_tab(ui),
             _ => {
                 section(ui, "Privacy");
                 ui.label("Claybroom works only on this computer. It sends no usage data, shows no offers and does no tracking. The only time it goes online is the update check in General, which is off unless you turn it on.");
@@ -1192,6 +1196,108 @@ impl Sweep {
                 ui.add_space(20.0);
                 ui.vertical_centered(|ui| ui.label(muted("These settings apply only to Claybroom")));
             }
+        }
+    }
+
+    /// Settings › AI tools: let AI tools (Claude Code, Codex, Cursor…) read Claybroom's scans over MCP.
+    fn ai_tools_tab(&mut self, ui: &mut egui::Ui) {
+        let section = |ui: &mut egui::Ui, t: &str| {
+            ui.add_space(8.0);
+            ui.label(b(t, 18.0));
+            ui.add_space(4.0);
+        };
+        if !cfg!(feature = "mcp") {
+            ui.label("This copy of Claybroom was built without the AI tools server.");
+            return;
+        }
+        section(ui, "AI tools");
+        ui.label("AI tools like Claude Code, Claude Desktop, Codex and Cursor can ask Claybroom what's taking space and what can be cleaned, through the Model Context Protocol (MCP). They start Claybroom themselves; you only add it to them once.");
+        ui.add_space(6.0);
+        kit::tick(ui, &mut self.saved.settings.mcp_enabled, "Let AI tools use Claybroom");
+        ui.label(muted("When off, AI tools that have Claybroom set up get nothing but a note that it's turned off."));
+
+        section(ui, "Add Claybroom to an AI tool");
+        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "claybroom".into());
+        let now = ui.input(|i| i.time);
+        for (k, (tool, place, text)) in ai_setup(&exe).into_iter().enumerate() {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(b(tool, 15.0));
+                ui.label(muted(place));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let copied = self.ai_copied.is_some_and(|(i, t)| i == k && now - t < 2.0);
+                    if kit::outline(ui, if copied { "COPIED" } else { "COPY" }) {
+                        ui.ctx().copy_text(text.clone());
+                        self.ai_copied = Some((k, now));
+                    }
+                });
+            });
+            egui::Frame::new().fill(kit::paper()).corner_radius(CornerRadius::same(6)).inner_margin(Margin::same(10)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(&text).monospace().size(12.5));
+            });
+        }
+        ui.add_space(6.0);
+        ui.label(muted("These use this copy of Claybroom. If you move or replace it, copy the setup again."));
+
+        let s = &mut self.saved.settings;
+        section(ui, "What AI tools see");
+        let choices = ["Sizes and counts only", "File names and locations in your home folder (~/…)", "Full paths"];
+        for (i, label) in choices.iter().enumerate() {
+            let on = s.mcp_privacy as usize == i;
+            let picked = ui.horizontal(|ui| kit::check(ui, on, false, true) | ui.add(egui::Label::new(*label).sense(Sense::click())).clicked()).inner;
+            if picked {
+                s.mcp_privacy = i as u8;
+            }
+        }
+        ui.label(muted("Whatever an AI tool sees goes to its model, which may run online. File contents and photos are never sent. A --privacy argument in an AI tool's setup overrides this."));
+
+        #[cfg(feature = "mcp-clean")]
+        {
+            section(ui, "Cleaning by AI tools");
+            kit::tick(ui, &mut s.mcp_clean, "Let AI tools clean junk");
+            ui.label(muted("Caches, logs and developer leftovers only. Personal files, the Trash and browser data still need your \"yes\" in the AI tool each time; passwords, apps and startup items are never cleaned by AI tools."));
+            #[cfg(target_os = "macos")]
+            {
+                ui.add_space(6.0);
+                kit::tick(ui, &mut s.mcp_broker, "Let AI tools use Claybroom's Full Disk Access");
+                ui.label(muted("AI tools' scans then see the Trash, Mail downloads and Safari data. Any app you run could use this too, so leave it off unless you use Claybroom with an AI tool."));
+            }
+            self.ai_audit_log(ui);
+        }
+
+    }
+
+    /// The last cleanings AI tools did (mcp-audit.jsonl), newest first, with a way to clear them.
+    #[cfg(feature = "mcp-clean")]
+    fn ai_audit_log(&mut self, ui: &mut egui::Ui) {
+        let path = crate::schedule::dir().join("mcp-audit.jsonl");
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut runs: Vec<serde_json::Value> = text.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).filter(|v| v.get("client").is_some()).collect();
+        runs.reverse();
+        ui.add_space(8.0);
+        ui.label(b("What AI tools cleaned", 15.0));
+        if runs.is_empty() {
+            ui.label(muted("Nothing yet."));
+            return;
+        }
+        for v in runs.iter().take(10) {
+            let when = std::time::UNIX_EPOCH + Duration::from_secs(v["time"].as_u64().unwrap_or(0));
+            let how = if v["confirmed_by"] == "prompt" { "you said yes" } else { "allowed in Settings" };
+            ui.label(format!(
+                "{} · {} · freed {} · {} item(s) · {how}",
+                kit::date_only(when),
+                v["client"].as_str().filter(|c| !c.is_empty()).unwrap_or("an AI tool"),
+                fmt_size(v["freed"].as_u64().unwrap_or(0)),
+                v["removed"].as_u64().unwrap_or(0)
+            ));
+        }
+        if runs.len() > 10 {
+            ui.label(muted(format!("…and {} earlier.", runs.len() - 10)));
+        }
+        ui.label(muted(format!("The full list, with every file, is in {}.", path.display())));
+        if kit::outline(ui, "CLEAR") {
+            let _ = std::fs::remove_file(&path);
         }
     }
 
@@ -1320,4 +1426,20 @@ fn chart_columns(last_30: bool, back: i32) -> (Vec<String>, Vec<(u64, u64)>) {
         cols.push((label, (start, end)));
     }
     cols.into_iter().unzip()
+}
+
+#[cfg(test)]
+mod ai_setup_tests {
+    #[test]
+    fn ai_setup_quotes_the_path_for_every_tool() {
+        let setup = super::ai_setup(r"C:\Program Files\Claybroom\claybroom.exe");
+        assert_eq!(setup.len(), 4);
+        for (tool, _, text) in &setup {
+            assert!(text.contains(r#""C:\\Program Files\\Claybroom\\claybroom.exe""#), "{tool}: {text}");
+            assert!(text.contains("--mcp"), "{tool}");
+        }
+        assert!(setup[0].2.starts_with("claude mcp add"));
+        let desktop: serde_json::Value = serde_json::from_str(&setup[1].2).expect("Claude Desktop setup is valid JSON");
+        assert_eq!(desktop["mcpServers"]["claybroom"]["args"][0], "--mcp");
+    }
 }

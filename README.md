@@ -143,9 +143,9 @@ Claybroom can answer questions from AI tools like Claude Code, Claude Desktop, C
 claude mcp add --transport stdio --scope user claybroom -- /Applications/Claybroom.app/Contents/MacOS/claybroom --mcp
 ```
 
-For Claude Desktop, Codex or Cursor, point the tool at the same command: `claybroom --mcp`. On Windows, use `claybroom.exe` from the release (its name never changes, so the setting survives updates). An AI tool can narrow a duplicate or large-file scan to folders inside your home folder, never outside it.
+For Claude Desktop, Codex or Cursor, point the tool at the same command: `claybroom --mcp`. **Settings › AI tools** in Claybroom has the exact setup for each tool, ready to copy, and a switch to turn AI tools off. On Windows, use `claybroom.exe` from the release (its name never changes, so the setting survives updates). An AI tool can narrow a duplicate or large-file scan to folders inside your home folder, never outside it.
 
-- **Privacy:** by default the AI sees file names and `~/`-relative locations. Add `--privacy minimal` for sizes and counts only, or `--privacy full` for absolute paths. Whatever it sees goes to the AI tool's model.
+- **Privacy:** by default the AI sees file names and `~/`-relative locations. Choose sizes and counts only, or full paths, in Settings › AI tools (or with `--privacy minimal|full` in the tool's setup). Whatever it sees goes to the AI tool's model.
 - **macOS:** the scan runs with the AI tool's permissions, so without Full Disk Access for that tool (Terminal, Claude…), the Trash, Mail downloads and some browser data stay hidden. Claybroom says so in its results.
 - The design, including the planned safe-cleaning tools, is in [`docs/mcp-design.md`](docs/mcp-design.md).
 

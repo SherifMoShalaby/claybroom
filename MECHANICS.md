@@ -130,6 +130,13 @@ Claybroom sends nothing anywhere. The only network call is the update check (off
 asks GitHub's releases API, through the system's `curl`, for the repository named in `Cargo.toml`.
 Updates are downloaded by the person, never installed silently.
 
+## AI tools (MCP)
+
+`claybroom --mcp` answers AI tools over stdin/stdout. Settings › AI tools: **Let AI tools use
+Claybroom** is **on** (when off, only a status saying so answers, checked on every request); what
+they see when their setup passes no `--privacy` is **file names and `~/` locations** (also: sizes and
+counts only, or full paths). Cleaning by AI tools is not in released builds.
+
 ## How this file is checked against the build
 
 `claybroom --mechanics mechanics-measured.json` runs the real scanners on throw-away files in the
