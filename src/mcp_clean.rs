@@ -232,8 +232,9 @@ impl Server {
         if let Some(t) = *self.clean.last_commit.lock().unwrap()
             && t.elapsed().as_secs() < COMMIT_GAP_SECS
         {
-            take();
-            return Err(format!("One clean per {COMMIT_GAP_SECS} seconds: try again shortly."));
+            // The plan stays: the agent can commit the same plan once the wait is over.
+            let wait = COMMIT_GAP_SECS - t.elapsed().as_secs();
+            return Err(format!("One clean per {COMMIT_GAP_SECS} seconds: commit this same plan again in {wait} seconds."));
         }
         let needs_person = self.clean.plans.lock().unwrap().get(plan_id).is_some_and(|p| p.entries.iter().any(|e| e.tier != Tier::Junk));
         let mrtr = ctx.protocol_version().is_some_and(|v| v >= ProtocolVersion::V_2026_07_28);
