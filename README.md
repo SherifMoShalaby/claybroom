@@ -12,6 +12,11 @@ Ask Claude, Codex or Cursor what's taking space; you decide how much of your fil
 [![Build](https://img.shields.io/github/actions/workflow/status/SherifMoShalaby/claybroom/release.yml?style=flat-square&label=build)](https://github.com/SherifMoShalaby/claybroom/actions/workflows/release.yml)
 [![Downloads](https://img.shields.io/github/downloads/SherifMoShalaby/claybroom/total?style=flat-square&color=8a9a5b)](https://github.com/SherifMoShalaby/claybroom/releases)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-6b5b4e?style=flat-square)](LICENSE)
+<br>
+![macOS](https://img.shields.io/badge/macOS-Apple%20silicon%20%7C%20Intel-2b2b2b?style=flat-square&logo=apple&logoColor=white)
+![Windows](https://img.shields.io/badge/Windows-x64-2b2b2b?style=flat-square&logo=windows&logoColor=white)
+![Linux](https://img.shields.io/badge/Linux-x64-2b2b2b?style=flat-square&logo=linux&logoColor=white)
+![Rust](https://img.shields.io/badge/built%20with-Rust-2b2b2b?style=flat-square&logo=rust&logoColor=white)
 
 [**Install**](#install) · [AI tools](#ask-your-ai) · [Safety](#safe-by-default) · [FAQ](#faq)
 
