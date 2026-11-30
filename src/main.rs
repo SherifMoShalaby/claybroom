@@ -189,6 +189,8 @@ struct Entry {
 #[serde(default)]
 struct Saved {
     settings: Settings,
+    /// The last Super Clean: when (seconds since 1970) and how many bytes it freed.
+    super_last: Option<(u64, u64)>,
     dup_folders: Vec<PathBuf>,
     /// Locations in the list that are unticked.
     dup_off: Vec<PathBuf>,
@@ -688,6 +690,7 @@ impl Sweep {
                     }
                 }
                 Done::Super { junk, dups, photos, apps, .. } => {
+                    self.saved.super_last = Some((now_secs(), junk.freed + dups.freed + photos.freed + apps.1));
                     self.log_report(&junk);
                     for (key, r) in [("Duplicates", &dups), ("Photos", &photos)] {
                         if r.removed > 0 {
@@ -1239,7 +1242,7 @@ impl Sweep {
                     }
                 } else {
                     ui.columns(2, |cols| {
-                        sup = super_clean::home_card(&mut cols[0], !busy);
+                        sup = super_clean::home_card(&mut cols[0], !busy, self.saved.super_last);
                         row(&mut cols[1], Icon::Quick, "Quick Clean", "Just the junk, in seconds", "SCAN", &mut go, Page::Quick);
                     });
                 }

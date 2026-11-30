@@ -104,7 +104,7 @@ pub fn scan(s: &Settings, dup_folders: &[PathBuf], ctx: &egui::Context, ps: &[Pr
         let startup = sc.spawn(|| {
             let startup = apps::scan_startup();
             let n = startup.iter().filter(|i| can_stop(i)).count();
-            finish(&ps[4], format!("{n} could stop"));
+            finish(&ps[4], format!("{n} to turn off"));
             startup
         });
         let (dups, dup_picks) = dups.join().unwrap_or_default();
@@ -386,7 +386,7 @@ impl Sweep {
                 (Icon::Clutter, "Everything in one scan", "Junk, browser data, duplicates, photos, apps and startup items."),
                 (Icon::Check, "Safe things first", "Only junk apps make again, and your Trash, are ticked for you."),
                 (Icon::Picture, "Your files stay yours", "Duplicates and photos are suggestions you tick yourself."),
-                (Icon::Speed, "Lighter and faster", "See unused apps and startup items you could stop."),
+                (Icon::Speed, "Lighter and faster", "See unused apps and startup items you could turn off."),
             ];
             if intro(ui, "Super Clean", "Every check Claybroom does, in one go.", rows, "START SUPER CLEAN", true, accent()) {
                 self.start_super(&ctx);
@@ -526,7 +526,7 @@ impl Sweep {
                         let sub = if stoppable.is_empty() { "Nothing you can turn off".to_string() } else { format!("{} open when you log in; turning one off doesn't delete it", stoppable.len()) };
                         // All of them are listed here (there are few), so the ticks stay in one place:
                         // the Startup screen's switches act at once and don't feed this selection.
-                        section(ui, Icon::Startup, "Startup items you could stop", &sub, false);
+                        section(ui, Icon::Startup, "Startup items you could turn off", &sub, false);
                         for i in stoppable.iter() {
                             if let Some(it) = self.startup.as_ref().and_then(|l| l.get(*i)) {
                                 let (name, loc, kind) = (it.name.clone(), it.location.clone(), it.kind.label());
@@ -604,8 +604,20 @@ impl Sweep {
     }
 }
 
-/// "Super Clean · NEW": the highlighted card on the Overview.
-pub fn home_card(ui: &mut egui::Ui, enabled: bool) -> bool {
+/// What the Home card says under its title: what it does until the first run, then when it last ran.
+pub fn card_line(last: Option<(u64, u64)>, now: u64) -> String {
+    let Some((at, freed)) = last else { return "Everything in one scan".into() };
+    let days = now.saturating_sub(at) / 86_400;
+    let when = match days {
+        0 => "today".to_string(),
+        1 => "yesterday".to_string(),
+        d => format!("{d} days ago"),
+    };
+    format!("Last run {when} · freed {}", fmt_size(freed))
+}
+
+/// "Super Clean": the highlighted card on the Overview, marked NEW until it's first run.
+pub fn home_card(ui: &mut egui::Ui, enabled: bool, last: Option<(u64, u64)>) -> bool {
     let mut go = false;
     egui::Frame::new()
         .fill(kit::tile_fill())
@@ -621,11 +633,14 @@ pub fn home_card(ui: &mut egui::Ui, enabled: bool) -> bool {
                 ui.vertical(|ui| {
                     ui.horizontal(|ui| {
                         ui.label(b("Super Clean", 19.0));
-                        egui::Frame::new().fill(accent()).corner_radius(egui::CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(6, 1)).show(ui, |ui| {
-                            ui.label(RichText::new("NEW").family(kit::bold_family()).size(11.0).color(Color32::WHITE));
-                        });
+                        if last.is_none() {
+                            egui::Frame::new().fill(accent()).corner_radius(egui::CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(6, 1)).show(ui, |ui| {
+                                ui.label(RichText::new("NEW").family(kit::bold_family()).size(11.0).color(Color32::WHITE));
+                            });
+                        }
                     });
-                    ui.label(RichText::new("Everything in one scan").size(15.5).color(dim()));
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                    ui.label(RichText::new(card_line(last, now)).size(15.5).color(dim()));
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     go = kit::primary(ui, "SCAN", enabled);
@@ -680,6 +695,15 @@ mod tests {
         }
         assert_eq!(admin.len(), 1, "duplicates' admin refusals are kept");
         assert_eq!(title, "Super Clean finished, with problems");
+    }
+
+    #[test]
+    fn the_home_card_says_when_it_last_ran() {
+        let day = 86_400;
+        assert_eq!(super::card_line(None, 10 * day), "Everything in one scan");
+        assert_eq!(super::card_line(Some((10 * day, 9_200_000_000)), 10 * day + 60), "Last run today · freed 9.20 GB");
+        assert_eq!(super::card_line(Some((10 * day, 0)), 11 * day), "Last run yesterday · freed 0 bytes");
+        assert_eq!(super::card_line(Some((10 * day, 0)), 13 * day), "Last run 3 days ago · freed 0 bytes");
     }
 
     #[test]
