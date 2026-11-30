@@ -125,6 +125,12 @@ CPU, memory, temperatures, fans, graphics, disks and battery, also in a small pa
 
 Get the latest version from the **[Releases page](https://github.com/SherifMoShalaby/claybroom/releases/latest)**.
 
+On macOS you can also install it with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask sherifmoshalaby/claybroom/claybroom
+```
+
 | Platform | File | First run |
 |---|---|---|
 | **macOS** (Apple silicon and Intel) | `Claybroom-v<version>.dmg` | Drag Claybroom to Applications. The first time, right-click it › **Open**. |
