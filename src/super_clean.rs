@@ -227,7 +227,7 @@ pub fn confirm_text(s: &Selection) -> (String, &'static str) {
     };
     let mut lines = vec![];
     if s.junk.0 > 0 {
-        lines.push(format!("• Deleted for good: {} of junk and browser data.", n(s.junk)));
+        lines.push(format!("• Deleted for good: {}.", n(s.junk)));
     }
     if s.to_trash.0 > 0 {
         lines.push(format!("• Moved to the Trash: {} of your files.", n(s.to_trash)));
