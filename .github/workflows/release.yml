@@ -1,4 +1,4 @@
-# Builds Claybroom for Windows (.exe), macOS (.dmg) and Linux (.tar.gz, .AppImage), plus the
+# Builds Claybroom for Windows (.exe), macOS (.dmg) and Linux (.tar.gz, .AppImage, .deb), plus the
 # Homebrew cask (claybroom.rb) and winget manifests (…-winget.zip) for those package managers.
 # Push a tag like v0.1.0 to attach all three to a GitHub release, or run it by hand
 # (Actions › release › Run workflow) to download them as build artifacts.
@@ -57,7 +57,7 @@ jobs:
         if: matrix.name == 'macos'
         run: sh packaging/macos-dmg.sh && sh packaging/homebrew-cask.sh
 
-      - name: Linux .tar.gz and .AppImage
+      - name: Linux .tar.gz, .AppImage and .deb
         if: matrix.name == 'linux'
         run: |
           cargo build --release
@@ -67,6 +67,7 @@ jobs:
           sh packaging/linux-appimage.sh
           # Smoke test: the packed program starts and draws its icon.
           for f in dist/*.AppImage; do APPIMAGE_EXTRACT_AND_RUN=1 "$f" --write-icon /tmp/icon.png 64; done
+          sh packaging/linux-deb.sh
 
       - uses: actions/upload-artifact@v4
         with:
@@ -76,6 +77,7 @@ jobs:
             dist/*.dmg
             dist/*.tar.gz
             dist/*.AppImage
+            dist/*.deb
             dist/claybroom.rb
             dist/*-winget.zip
 
@@ -88,6 +90,7 @@ jobs:
             dist/*.dmg
             dist/*.tar.gz
             dist/*.AppImage
+            dist/*.deb
             dist/claybroom.rb
             dist/*-winget.zip
 

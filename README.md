@@ -135,6 +135,7 @@ brew install --cask sherifmoshalaby/claybroom/claybroom
 |---|---|---|
 | **macOS** (Apple silicon and Intel) | `Claybroom-v<version>.dmg` | Drag Claybroom to Applications. The first time, right-click it › **Open**. |
 | **Windows** (64-bit) | `Claybroom-v<version>-windows-x64.exe`, or the same program as [`claybroom.exe`](https://github.com/SherifMoShalaby/claybroom/releases/latest/download/claybroom.exe) | If SmartScreen asks: **More info › Run anyway**. `claybroom.exe` keeps its name in every release, so keep it in one place (for example `%LOCALAPPDATA%\Programs\Claybroom`) and replace it to update. |
+| **Debian / Ubuntu** (x64) | `Claybroom-v<version>-linux-x64.deb` | Double-click it, or run `sudo apt install ./Claybroom-v<version>-linux-x64.deb`; apt installs what it needs. Remove with `sudo apt remove claybroom`. |
 | **Linux** (x64) | `Claybroom-v<version>-linux-x64.AppImage`, or `Claybroom-v<version>-linux-x64.tar.gz` | AppImage: make it executable (`chmod +x`) and run it. Tarball: extract and run `claybroom`. The tray icon needs GTK 3 and libayatana-appindicator3. |
 
 > [!TIP]

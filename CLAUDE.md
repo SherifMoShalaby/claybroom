@@ -25,6 +25,7 @@ sh packaging/macos-dmg.sh                    # universal .app + dist/Claybroom-v
 sh packaging/homebrew-cask.sh                # dist/claybroom.rb for the dmg (own tap; homebrew/cask needs notarisation)
 sh packaging/winget.sh                       # dist/winget/*.yaml + zip, from dist/claybroom.exe
 sh packaging/linux-appimage.sh               # x86_64 Linux, after cargo build --release
+sh packaging/linux-deb.sh                    # same, dist/Claybroom-v<version>-linux-x64.deb (Depends list in the script)
 # shell::exe() is the path anything that relaunches Claybroom must use ($APPIMAGE inside an AppImage).
 ```
 
