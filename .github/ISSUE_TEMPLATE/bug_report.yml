@@ -47,7 +47,7 @@ body:
     attributes:
       label: Claybroom version
       description: Shown in Settings › General.
-      placeholder: "0.1.5"
+      placeholder: "0.1.6"
     validations:
       required: true
   - type: dropdown
