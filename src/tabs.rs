@@ -1217,7 +1217,7 @@ impl Sweep {
         ui.label(muted("When off, AI tools that have Claybroom set up get nothing but a note that it's turned off."));
 
         section(ui, "Add Claybroom to an AI tool");
-        let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "claybroom".into());
+        let exe = crate::shell::exe().map(|p| p.display().to_string()).unwrap_or_else(|| "claybroom".into());
         let now = ui.input(|i| i.time);
         for (k, (tool, place, text)) in ai_setup(&exe).into_iter().enumerate() {
             ui.add_space(6.0);

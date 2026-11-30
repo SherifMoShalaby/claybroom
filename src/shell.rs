@@ -7,9 +7,11 @@ use std::process::Command;
 
 pub const FOLDER_ACTION: &str = "Find duplicates with Claybroom";
 
-/// What the folder action runs: Claybroom's app (or program), opened on that folder's duplicates.
-fn exe() -> Option<PathBuf> {
-    std::env::current_exe().ok()
+/// Where Claybroom's program lives, for anything that starts it later (the folder action, the
+/// hourly job, AI tool setups). Inside an AppImage the running file sits on a mount that changes
+/// every launch, so the AppImage itself (`$APPIMAGE`) is the path that lasts.
+pub fn exe() -> Option<PathBuf> {
+    std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok())
 }
 
 /// The .app bundle holding this program, when it runs from one.

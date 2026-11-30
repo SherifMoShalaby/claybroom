@@ -129,7 +129,7 @@ Get the latest version from the **[Releases page](https://github.com/SherifMoSha
 |---|---|---|
 | **macOS** (Apple silicon and Intel) | `Claybroom-v<version>.dmg` | Drag Claybroom to Applications. The first time, right-click it › **Open**. |
 | **Windows** (64-bit) | `Claybroom-v<version>-windows-x64.exe`, or the same program as [`claybroom.exe`](https://github.com/SherifMoShalaby/claybroom/releases/latest/download/claybroom.exe) | If SmartScreen asks: **More info › Run anyway**. `claybroom.exe` keeps its name in every release, so keep it in one place (for example `%LOCALAPPDATA%\Programs\Claybroom`) and replace it to update. |
-| **Linux** (x64) | `Claybroom-v<version>-linux-x64.tar.gz` | Extract and run `claybroom`. The tray icon needs GTK 3 and libayatana-appindicator3. |
+| **Linux** (x64) | `Claybroom-v<version>-linux-x64.AppImage`, or `Claybroom-v<version>-linux-x64.tar.gz` | AppImage: make it executable (`chmod +x`) and run it. Tarball: extract and run `claybroom`. The tray icon needs GTK 3 and libayatana-appindicator3. |
 
 > [!TIP]
 > On macOS, allow Claybroom in **System Settings › Privacy & Security › Full Disk Access** so it can see the Trash, Mail downloads and every browser. The app walks you through it on first launch.

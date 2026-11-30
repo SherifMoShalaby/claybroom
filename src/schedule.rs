@@ -197,7 +197,7 @@ pub fn run_scheduled() {
 /// Set up or remove the hourly background job (a launch agent on macOS, a scheduled task on
 /// Windows, a systemd user timer on Linux).
 pub fn sync_agent(on: bool) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = crate::shell::exe().ok_or("no program path")?;
     #[cfg(target_os = "macos")]
     {
         let plist = clean::home().join("Library/LaunchAgents/io.github.claybroom.schedule.plist");

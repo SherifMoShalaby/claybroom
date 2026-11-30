@@ -22,6 +22,10 @@ cargo test --test mcp_clean                  # drives --mcp end to end over stdi
 cargo test --features mcp-clean              # also the MCP cleaning tools (same file, in a temp home)
 # Debug builds read CLAYBROOM_TEST_HOME as the home folder on every OS (Windows ignores HOME); the stdio tests use it.
 sh packaging/macos-dmg.sh                    # universal .app + dist/Claybroom-v<version>.dmg
+sh packaging/homebrew-cask.sh                # dist/claybroom.rb for the dmg (own tap; homebrew/cask needs notarisation)
+sh packaging/winget.sh                       # dist/winget/*.yaml + zip, from dist/claybroom.exe
+sh packaging/linux-appimage.sh               # x86_64 Linux, after cargo build --release
+# shell::exe() is the path anything that relaunches Claybroom must use ($APPIMAGE inside an AppImage).
 ```
 
 Other CLI modes in `src/main.rs`: `--scheduled-clean` (what the hourly background job runs) and
