@@ -4,7 +4,9 @@
 //! - Read-only tools: `cargo test --test mcp_clean`.
 //! - Cleaning (`--features mcp-clean`): the person's "no", the Settings switch, single-use plans,
 //!   clients that can't ask the person, and that a confirmed clean removes exactly what was planned.
-#![cfg(all(unix, feature = "mcp"))]
+//! The server runs against a throw-away home: `CLAYBROOM_TEST_HOME` (debug builds) on every OS,
+//! plus `HOME` and, on Windows, the temp and AppData variables it reads.
+#![cfg(feature = "mcp")]
 
 use serde_json::{Value, json};
 use std::fs;
@@ -28,8 +30,14 @@ impl Home {
         fs::create_dir_all(&root).unwrap();
         // macOS's temp folder is behind a link (/var → /private/var); scans report the real path.
         let root = root.canonicalize().unwrap();
-        let cache = if cfg!(target_os = "macos") { root.join("Library/Caches/com.example.app") } else { root.join(".cache/exampleapp") };
-        let trash = if cfg!(target_os = "macos") { root.join(".Trash") } else { root.join(".local/share/Trash/files") };
+        let cache = if cfg!(target_os = "macos") {
+            root.join("Library/Caches/com.example.app")
+        } else if cfg!(windows) {
+            root.join("AppData/Local/Temp/exampleapp")
+        } else {
+            root.join(".cache/exampleapp")
+        };
+        let trash = if cfg!(any(target_os = "macos", windows)) { root.join(".Trash") } else { root.join(".local/share/Trash/files") };
         for d in [&cache, &trash, &root.join("Downloads"), &root.join(".config")] {
             fs::create_dir_all(d).unwrap();
         }
@@ -42,8 +50,9 @@ impl Home {
         h
     }
 
+    /// Where Claybroom keeps settings, logs and locks for a test home.
     fn configs(&self) -> Vec<PathBuf> {
-        vec![self.root.join("Library/Application Support/claybroom"), self.root.join(".config/claybroom")]
+        vec![self.root.join(".config/claybroom")]
     }
 
     /// Settings › "Let AI tools clean junk", as the app would save it.
@@ -91,8 +100,14 @@ impl Client {
         let mut child = Command::new(env!("CARGO_BIN_EXE_claybroom"))
             .args(["--mcp", "--privacy", if privacy == "2026" { "full" } else { privacy }])
             .envs(env.iter().copied())
+            .env("CLAYBROOM_TEST_HOME", &home.root)
             .env("HOME", &home.root)
             .env("XDG_CONFIG_HOME", home.root.join(".config"))
+            .env("USERPROFILE", &home.root)
+            .env("TEMP", home.root.join("AppData/Local/Temp"))
+            .env("TMP", home.root.join("AppData/Local/Temp"))
+            .env("LOCALAPPDATA", home.root.join("AppData/Local"))
+            .env("APPDATA", home.root.join("AppData/Roaming"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -194,7 +209,8 @@ fn an_ai_tool_can_scan_and_read_results() {
     assert_eq!(dups["total"], 1, "{dups}");
     let copies = dups["groups"][0]["copies"].as_array().unwrap();
     assert_eq!(copies.len(), 2);
-    assert!(copies.iter().all(|c| c["location"].as_str().unwrap().starts_with("~/")), "home stays private: {copies:?}");
+    let home_text = home.root.to_string_lossy().into_owned();
+    assert!(copies.iter().all(|c| c["location"].as_str().unwrap().starts_with('~') && !c["location"].as_str().unwrap().contains(&home_text)), "home stays private: {copies:?}");
     assert_eq!(copies.iter().filter(|c| c["suggested_keep"] == true).count(), 1);
     drop(c);
     // Read-only: everything is still there.
@@ -263,13 +279,17 @@ fn a_tool_that_cannot_ask_the_person_cleans_no_personal_files() {
     assert!(err && msg.to_string().contains("Claybroom window"), "{msg}");
     assert!(home.download().exists());
     // Junk alone needs no prompt, so it still works, but not while another process cleans.
-    let lock = home.configs().into_iter().find(|d| d.join("settings.json").exists() && cfg!(target_os = "macos") == d.ends_with("Application Support/claybroom")).unwrap().join("clean.lock");
+    let lock = home.configs()[0].join("clean.lock");
     fs::write(&lock, std::process::id().to_string()).unwrap(); // this test process: alive
     let (_, plan) = c.call("plan_clean", json!({"scan_id": sid, "categories": ["app_caches"]}));
     let (err, msg) = c.call("commit_clean", json!({"plan_id": plan["plan_id"]}));
     assert!(err && msg.to_string().contains("already cleaning"), "{msg}");
     assert!(home.cache.join("blob").exists());
-    fs::write(&lock, "999999").unwrap(); // a process that's gone: its lock is taken over
+    // A process that's gone: its lock is taken over (Windows waits 10 minutes, so remove it there).
+    fs::write(&lock, "999999").unwrap();
+    if cfg!(windows) {
+        fs::remove_file(&lock).unwrap();
+    }
     let (_, plan) = c.call("plan_clean", json!({"scan_id": sid, "categories": ["app_caches"]}));
     let (err, res) = c.call("commit_clean", json!({"plan_id": plan["plan_id"]}));
     assert!(!err && res["removed"].as_u64().unwrap() >= 1, "{res}");
@@ -331,7 +351,7 @@ fn the_broker_serves_the_same_tools() {
     assert_eq!(c.call("claybroom_status", json!({})).1["via_claybroom_app"], false);
     drop(c);
     std::thread::sleep(std::time::Duration::from_secs(5)); // the broker exits when idle
-    assert!(!home.root.join("Library/Application Support/claybroom/broker/mcp.sock").exists(), "an idle broker cleans up");
+    assert!(!home.configs()[0].join("broker/mcp.sock").exists(), "an idle broker cleans up");
 }
 
 /// A 2026-07-28 client can't be asked mid-call, so the confirmation comes back as an

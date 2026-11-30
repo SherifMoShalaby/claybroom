@@ -36,7 +36,7 @@ jobs:
         run: cargo test
 
       - name: Tests of the MCP cleaning tools (not shipped yet)
-        # On Windows this builds the cleaning tools and runs their unit tests; the stdio tests are Unix-only.
+        # Includes tests/mcp_clean.rs, which drives claybroom --mcp over stdio in a throw-away home.
         run: cargo test --features mcp-clean
 
       - name: Windows .exe

@@ -53,7 +53,10 @@ pub fn wanted(s: &Settings) -> bool {
 }
 
 pub(crate) fn dir() -> PathBuf {
-    dirs::config_dir().unwrap_or_else(clean::home).join("claybroom")
+    match clean::test_home() {
+        Some(h) => h.join(".config").join("claybroom"),
+        None => dirs::config_dir().unwrap_or_else(clean::home).join("claybroom"),
+    }
 }
 
 /// The app keeps a copy of its settings here for the background job.

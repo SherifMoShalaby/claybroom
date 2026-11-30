@@ -243,8 +243,23 @@ pub struct CleanReport {
 
 // ---------- helpers ----------
 
+/// Tests only (debug builds): a throw-away home folder, from `CLAYBROOM_TEST_HOME`. Windows finds
+/// the home, AppData and Downloads through the system, not `HOME`/`USERPROFILE`, so this is how the
+/// stdio tests sandbox it on every OS. Release builds never read it.
+pub fn test_home() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    return std::env::var_os("CLAYBROOM_TEST_HOME").map(PathBuf::from);
+    #[cfg(not(debug_assertions))]
+    None
+}
+
+/// The Downloads folder (the test home's when there is one).
+pub fn downloads() -> Option<PathBuf> {
+    test_home().map(|h| h.join("Downloads")).or_else(dirs::download_dir)
+}
+
 pub fn home() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))
+    test_home().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("/"))
 }
 
 pub fn protected(p: &Path) -> bool {
@@ -456,9 +471,10 @@ pub fn scan_clutter(s: &Settings, p: &Progress) -> Vec<Category> {
     let trash = vec![rule(vec![h.join(".Trash")], vec![], false, true)];
     #[cfg(windows)]
     let trash = vec![rule(
-        ('A'..='Z')
-            .flat_map(|d| children(Path::new(&format!("{d}:\\$Recycle.Bin"))))
-            .collect(),
+        match test_home() {
+            Some(t) => vec![t.join(".Trash")],
+            None => ('A'..='Z').flat_map(|d| children(Path::new(&format!("{d}:\\$Recycle.Bin")))).collect(),
+        },
         vec![],
         false,
         true,
@@ -470,7 +486,7 @@ pub fn scan_clutter(s: &Settings, p: &Progress) -> Vec<Category> {
     // Downloads (personal files: never preselected, go to the Trash)
     let mut dl = Vec::new();
     if s.scan_downloads {
-        dl.push(rule(dirs::download_dir().into_iter().collect(), vec![], false, false));
+        dl.push(rule(downloads().into_iter().collect(), vec![], false, false));
     }
     #[cfg(target_os = "macos")]
     dl.push(rule(
