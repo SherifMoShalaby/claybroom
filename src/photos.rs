@@ -281,6 +281,9 @@ pub fn scan(roots: &[PathBuf], p: &Progress) -> PhotoResults {
     for r in roots {
         let mut it = WalkDir::new(r).into_iter();
         while let Some(Ok(e)) = it.next() {
+            if crate::clean::cancelled(p) {
+                break;
+            }
             let name = e.file_name().to_string_lossy();
             // Hidden folders, app bundles and photo libraries are not ours to touch.
             if e.depth() > 0 && (name.starts_with('.') || name.ends_with(".photoslibrary") || name.ends_with(".app")) {
@@ -313,6 +316,9 @@ pub fn scan(roots: &[PathBuf], p: &Progress) -> PhotoResults {
                 s.spawn(move || {
                     part.iter()
                         .filter_map(|(path, size)| {
+                            if crate::clean::cancelled(p) {
+                                return None;
+                            }
                             let k = done.fetch_add(1, Ordering::Relaxed) + 1;
                             set_frac(p, 0.95 * k as f32 / total as f32);
                             say(p, format!("Analyzing {}", path.display()));

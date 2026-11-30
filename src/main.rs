@@ -1240,7 +1240,7 @@ impl Sweep {
                 } else {
                     ui.columns(2, |cols| {
                         sup = super_clean::home_card(&mut cols[0], !busy);
-                        row(&mut cols[1], Icon::Quick, "Quick Clean", "Caches, logs and trash", "SCAN", &mut go, Page::Quick);
+                        row(&mut cols[1], Icon::Quick, "Quick Clean", "Just the junk, in seconds", "SCAN", &mut go, Page::Quick);
                     });
                 }
                 if sup {

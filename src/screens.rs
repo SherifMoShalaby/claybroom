@@ -170,6 +170,9 @@ impl Sweep {
             ui.add_space(14.0);
             if can_cancel {
                 cancel = kit::outline(ui, "CANCEL");
+                if cancel {
+                    clean::cancel(&self.progress);
+                }
             }
         });
         cancel

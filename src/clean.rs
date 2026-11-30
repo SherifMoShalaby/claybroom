@@ -20,6 +20,8 @@ pub struct Status {
     pub span: f32,
     /// Super Clean: what this step found, once it's finished.
     pub notes: Vec<String>,
+    /// The person pressed Cancel: long loops stop early and the results are thrown away.
+    pub cancel: bool,
 }
 
 pub type Progress = Arc<Mutex<Status>>;
@@ -34,6 +36,15 @@ pub fn set_frac(p: &Progress, f: f32) {
 
 fn add_found(p: &Progress, bytes: u64) {
     p.lock().unwrap().found += bytes;
+}
+
+/// Ask a running scan to stop (its loops check `cancelled`).
+pub fn cancel(p: &Progress) {
+    p.lock().unwrap().cancel = true;
+}
+
+pub fn cancelled(p: &Progress) -> bool {
+    p.lock().unwrap().cancel
 }
 
 pub fn reset(p: &Progress) {
@@ -322,6 +333,9 @@ pub(crate) fn run_rules(rules: Vec<Rule>, p: &Progress) -> Vec<Item> {
             let kids = children(&root);
             let n = kids.len().max(1) as f32;
             for (k, c) in kids.into_iter().enumerate() {
+                if cancelled(p) {
+                    break;
+                }
                 {
                     // Move the ring within this step as folders are measured.
                     let mut st = p.lock().unwrap();
@@ -605,6 +619,9 @@ pub(crate) fn scan_large_in(root: &Path, home: &Path, min: u64, p: &Progress) ->
     let n = tops.len().max(1) as f32;
     let mut out = Vec::new();
     for (k, top) in tops.into_iter().enumerate() {
+        if cancelled(p) {
+            break;
+        }
         set_frac(p, base + (1.0 - base) * k as f32 / n);
         if skip.contains(&top) {
             continue;
@@ -614,6 +631,9 @@ pub(crate) fn scan_large_in(root: &Path, home: &Path, min: u64, p: &Progress) ->
         while let Some(e) = it.next() {
             let Ok(e) = e else { continue };
             if e.file_type().is_dir() {
+                if cancelled(p) {
+                    break;
+                }
                 if skip_names.iter().any(|x| e.file_name() == *x) || skip.iter().any(|s| s == e.path()) {
                     it.skip_current_dir();
                 } else if e.depth() <= 2 {
@@ -1202,6 +1222,9 @@ pub fn scan_duplicates(folders: &[PathBuf], s: &Settings, p: &Progress) -> Vec<D
             .filter_map(Result::ok)
         {
             if e.file_type().is_dir() {
+                if cancelled(p) {
+                    break;
+                }
                 say(p, e.path().display().to_string());
                 continue;
             }
@@ -1228,6 +1251,9 @@ pub fn scan_duplicates(folders: &[PathBuf], s: &Settings, p: &Progress) -> Vec<D
                 sc.spawn(move || {
                     let mut out = Vec::new();
                     for (size, paths) in candidates.iter().skip(t).step_by(threads) {
+                        if cancelled(p) {
+                            break;
+                        }
                         let n = done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                         say(p, format!("Matching files… {n}/{total}"));
                         set_frac(p, 0.3 + 0.7 * n as f32 / total.max(1) as f32);
@@ -1506,6 +1532,22 @@ mod tests {
         ts.into_iter().for_each(|t| t.join().unwrap());
         assert_eq!(fs::read_to_string(dir.join("n")).unwrap(), "1600");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_cancelled_scan_stops_early() {
+        let root = std::env::temp_dir().join(format!("claybroom-cancel-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        for i in 0..5 {
+            fs::write(root.join(format!("f{i}")), [1u8; 2000]).unwrap();
+        }
+        let p = Progress::default();
+        assert_eq!(run_rules(vec![rule(vec![root.clone()], vec![], false, true)], &p).len(), 5);
+        cancel(&p);
+        assert!(run_rules(vec![rule(vec![root.clone()], vec![], false, true)], &p).is_empty());
+        assert!(scan_large_in(&root, &root, 1, &p).is_empty());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

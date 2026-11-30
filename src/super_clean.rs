@@ -595,6 +595,10 @@ impl Sweep {
             }
             ui.add_space(8.0);
             cancel = kit::outline(ui, "CANCEL");
+            if cancel {
+                // Stop every step's loops; what they found is thrown away.
+                self.super_steps.iter().for_each(clean::cancel);
+            }
         });
         cancel
     }
