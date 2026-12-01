@@ -859,8 +859,10 @@ impl Sweep {
         self.apps_sizes = Some(rx);
         let c = ctx.clone();
         self.apps_job = Some(spawn(ctx, move || {
-            let list = apps::scan_apps(&p);
+            let mut list = apps::scan_apps(&p);
             apps::measure_in_background(&list, tx, c);
+            // Apps already removed some other way, with only what they left behind (CLAY-60).
+            list.extend(apps::removed_apps(0));
             list
         }));
         self.page = Page::Uninstaller;
@@ -923,6 +925,7 @@ impl Sweep {
         if want && self.tray.is_none() && !self.tray_tried {
             self.tray_tried = true;
             self.tray = tray::start(ctx);
+            apps::watch_removed_apps();
         } else if !want && self.tray.is_some() {
             self.tray = None;
             self.tray_tried = false;

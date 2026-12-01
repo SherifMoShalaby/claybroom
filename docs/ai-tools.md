@@ -70,7 +70,7 @@ Off until you turn on **Settings › AI tools › Let AI tools clean junk**. The
 - **Junk** (app caches, logs, developer leftovers, web caches, AI tools' caches) is cleaned without asking.
 - **Personal things** (downloads, large files, duplicates, photos, browsing history, cookies) and **emptying the Trash** need your yes every time, in the AI tool's own prompt. Personal files go to the Trash, and one copy of every duplicate or look-alike group is always kept.
 - **Never by an AI tool:** saved passwords, autofill, apps, startup items and AI models. Clean those in the Claybroom window.
-- Files inside `~/Library`, `AppData` and the Photos library are never offered. The AI can't name a path itself: it picks items from Claybroom's own scan, and Claybroom checks each one again just before it cleans.
+- Large files and duplicates inside `~/Library`, `AppData` and the Photos library are never offered (caches and logs there are junk and can be). The AI can't name a path itself: it picks items from Claybroom's own scan, and Claybroom checks each one again just before it cleans.
 - A plan expires after 10 minutes, and cleans are at least 30 seconds apart.
 
 Every clean is listed under **What AI tools cleaned** in Settings › AI tools. Anything that went to the Trash can be put back from the Trash. An AI tool that can't show a prompt can still clean junk, but never anything personal.

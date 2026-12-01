@@ -426,6 +426,19 @@
       "value": 20000000000,
       "unit": "bytes",
       "source": "Claybroom default"
+    },
+    {
+      "name": "removed app leftovers alert default (macOS)",
+      "group": "uninstaller",
+      "value": true,
+      "source": "Claybroom default (CLAY-60)"
+    },
+    {
+      "name": "removed app gone before the alert (macOS)",
+      "group": "uninstaller",
+      "value": 60,
+      "unit": "seconds",
+      "source": "Claybroom default: updates replace an app within seconds"
     }
   ]
 }

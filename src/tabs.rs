@@ -346,7 +346,8 @@ impl Sweep {
                                         kit::check(ui, false, false, false);
                                     }
                                     kit::badge(ui, &a.name, 28.0);
-                                    let r = ui.add(egui::Label::new(RichText::new(kit::trunc_end(&a.name, 30)).size(15.0)).sense(Sense::click()));
+                                    let label = if a.path.is_none() { format!("{} · removed", kit::trunc_end(&a.name, 20)) } else { kit::trunc_end(&a.name, 30) };
+                                    let r = ui.add(egui::Label::new(RichText::new(label).size(15.0)).sense(Sense::click()));
                                     if r.clicked() {
                                         show = Some(a.name.clone());
                                     }
@@ -380,8 +381,12 @@ impl Sweep {
                             return;
                         }
                         ui.label(RichText::new(format!("Size {}", fmt_size(a.total()))).size(13.0).color(dim()));
+                        if a.path.is_none() {
+                            ui.label(RichText::new("This app was removed. These are the files it left behind.").size(13.0).color(dim()));
+                        }
                         ui.separator();
-                        let mut cats: Vec<(String, u64)> = vec![("Binaries".into(), a.size.unwrap_or(0))];
+                        // A removed app has only the files it left behind.
+                        let mut cats: Vec<(String, u64)> = if a.path.is_some() { vec![("Binaries".into(), a.size.unwrap_or(0))] } else { vec![] };
                         for (c, _, s) in &a.leftovers {
                             match cats.iter_mut().find(|x| &x.0 == c) {
                                 Some(x) => x.1 += s,
@@ -1178,6 +1183,9 @@ impl Sweep {
                     kit::tick(ui, &mut s.alert_disk, "Tell me when free space drops below:");
                     combo(ui, "ad", &mut s.alert_disk_idx, clean::DISK_ALERT.iter().map(|b| fmt_size(*b)).collect());
                 });
+                if cfg!(target_os = "macos") {
+                    kit::tick(ui, &mut s.alert_leftovers, "Tell me when a removed app leaves files behind");
+                }
                 ui.label(muted("Notices appear on the Overview page."));
             }
             5 => {

@@ -117,6 +117,8 @@ pub struct Settings {
     pub alert_clutter_idx: usize,
     pub alert_disk: bool,
     pub alert_disk_idx: usize,
+    /// Settings › Alerts: tell me when a removed app left files behind (macOS, CLAY-60).
+    pub alert_leftovers: bool,
     /// Settings › Browser Cleaning: browsers left out of scans.
     pub browsers_off: Vec<String>,
     /// Settings › Browser Cleaning: delete only history older than
@@ -176,6 +178,7 @@ impl Default for Settings {
             alert_clutter_idx: 1,
             alert_disk: true, // on, 10 GB
             alert_disk_idx: 1,
+            alert_leftovers: true,
             browsers_off: vec![],
             history_older: false, // off, 1 day
             history_age_idx: 0,

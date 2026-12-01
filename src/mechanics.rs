@@ -157,6 +157,10 @@ pub fn measure() -> Value {
     let months: Vec<String> = clean::UNUSED_DAYS.iter().filter(|d| d.0 < 365).map(|d| ((d.0 as f64 / 30.4).round() as u64).to_string()).collect();
     put("unused apps options", json!(format!("{} months, 1 year", months.join(", "))), "the options Settings offers");
     put("unused apps default", json!((clean::UNUSED_DAYS[s.unused_idx].0 as f64 / 30.4).round()), "default settings, days converted to months");
+    if cfg!(target_os = "macos") {
+        put("removed app leftovers alert default (macOS)", json!(s.alert_leftovers), "default settings");
+        put("removed app gone before the alert (macOS)", json!(crate::apps::LEFTOVER_WAIT_SECS), "how long an app must be missing before its leftovers are announced");
+    }
 
     // Browsers
     // ponytail: the sheet lists the macOS browsers (Safari is macOS-only), so other systems skip this row;

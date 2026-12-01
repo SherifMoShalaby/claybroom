@@ -38,7 +38,7 @@ impl App {
         self.size.unwrap_or(0) + self.leftovers.iter().map(|l| l.2).sum::<u64>()
     }
     pub fn can_uninstall(&self) -> bool {
-        cfg!(target_os = "macos") && self.path.is_some() || self.uninstall_cmd.is_some()
+        cfg!(target_os = "macos") && (self.path.is_some() || !self.leftovers.is_empty()) || self.uninstall_cmd.is_some()
     }
 }
 
@@ -142,6 +142,14 @@ fn mac_last_used(app: &Path) -> Option<SystemTime> {
     Some(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs((days.max(0) * 86400) as u64))
 }
 
+/// Whether a file named `f` in ~/Library/`sub` belongs to the app with this bundle id and name.
+#[cfg(target_os = "macos")]
+fn belongs(f: &str, sub: &str, id: &str, name: &str) -> bool {
+    // Group containers are "<team id>.<bundle id>" or "group.<bundle id>".
+    let group = sub == "Group Containers" && !id.is_empty() && (f.ends_with(&format!(".{id}")) || f == format!("group.{id}"));
+    (!id.is_empty() && (f == id || f.starts_with(&format!("{id}.")))) || f == name || group
+}
+
 #[cfg(target_os = "macos")]
 fn mac_leftovers(h: &Path, id: &str, name: &str) -> Vec<(String, PathBuf, u64)> {
     let lib = h.join("Library");
@@ -164,10 +172,7 @@ fn mac_leftovers(h: &Path, id: &str, name: &str) -> Vec<(String, PathBuf, u64)> 
         let Ok(rd) = fs::read_dir(lib.join(sub)) else { continue };
         for e in rd.filter_map(Result::ok) {
             let f = e.file_name().to_string_lossy().into_owned();
-            // Group containers are "<team id>.<bundle id>" or "group.<bundle id>".
-            let group = sub == "Group Containers" && !id.is_empty() && (f.ends_with(&format!(".{id}")) || f == format!("group.{id}"));
-            let hit = (!id.is_empty() && (f == id || f.starts_with(&format!("{id}.")))) || f == name || group;
-            if hit {
+            if belongs(&f, sub, id, name) {
                 out.push((cat.to_string(), e.path(), size_of(&e.path(), &[])));
             }
         }
@@ -279,7 +284,6 @@ fn linux_package(desktop: &Path) -> Option<(String, &'static [&'static str])> {
 pub fn uninstall(app: &App) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let path = app.path.as_ref().ok_or("no app path")?;
         // Not measured yet: find its leftovers now, so none stay behind.
         let found;
         let leftovers = if app.measured {
@@ -288,7 +292,10 @@ pub fn uninstall(app: &App) -> Result<(), String> {
             found = mac_leftovers(&home(), &app.id, &app.name);
             &found
         };
-        crate::clean::remove_one(path, true)?;
+        // An app that's already gone (removed_apps) has only its leftovers to remove.
+        if let Some(path) = &app.path {
+            crate::clean::remove_one(path, true)?;
+        }
         for (_, p, _) in leftovers {
             let _ = crate::clean::remove_one(p, true);
         }
@@ -323,6 +330,117 @@ pub fn uninstall(app: &App) -> Result<(), String> {
         ok.success().then_some(()).ok_or_else(|| format!("{} was not uninstalled", app.name))
     }
 }
+
+// ---------- apps removed outside Claybroom (CLAY-60) ----------
+
+/// An app Claybroom saw installed, kept in `apps-seen.json` to spot one that's gone.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Seen {
+    id: String,
+    name: String,
+    /// When it was first found missing (Unix seconds); 0 while installed.
+    #[serde(default)]
+    gone_since: u64,
+    /// The person was already told about its leftovers.
+    #[serde(default)]
+    told: bool,
+}
+
+fn seen_file() -> PathBuf {
+    crate::schedule::dir().join("apps-seen.json")
+}
+
+/// Apps that were installed when Claybroom last looked and are gone now (dragged to the Trash,
+/// say), each with only the files it left behind, for the Apps screen. One gone for less than
+/// `min_gone` seconds is held back: an update or `brew upgrade` replaces the app within seconds.
+/// The first call only remembers what's installed. Apps without a bundle id are never tracked
+/// (a name alone is too loose), and a leftover that a still-installed app would also match is
+/// left alone. macOS only; nothing elsewhere yet.
+pub fn removed_apps(min_gone: u64) -> Vec<App> {
+    removed_in(&seen_file(), &platform_apps(&Progress::default()), &home(), min_gone, crate::schedule::now())
+}
+
+#[cfg(target_os = "macos")]
+fn removed_in(file: &Path, installed: &[App], h: &Path, min_gone: u64, now: u64) -> Vec<App> {
+    let first = !file.exists();
+    let before: Vec<Seen> = fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let mut seen: Vec<Seen> = installed.iter().filter(|a| !a.id.is_empty()).map(|a| Seen { id: a.id.clone(), name: a.name.clone(), gone_since: 0, told: false }).collect();
+    let mut out = Vec::new();
+    if !first {
+        for mut g in before.into_iter().filter(|b| !installed.iter().any(|a| a.id == b.id)) {
+            if g.gone_since == 0 {
+                g.gone_since = now;
+            }
+            let mut left = mac_leftovers(h, &g.id, &g.name);
+            // Shared with an app that's still here (same name, or a folder its id also matches).
+            left.retain(|(_, p, _)| {
+                let f = p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                let sub = p.parent().and_then(|d| d.file_name()).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+                !installed.iter().any(|a| belongs(&f, &sub, &a.id, &a.name))
+            });
+            if left.is_empty() {
+                continue; // nothing left behind: forget it
+            }
+            if now.saturating_sub(g.gone_since) >= min_gone {
+                out.push(App { name: g.name.clone(), path: None, size: Some(0), last_used: None, leftovers: left, uninstall_cmd: None, selected: false, id: g.id.clone(), measured: true });
+            }
+            seen.push(g);
+        }
+    }
+    if let Ok(b) = serde_json::to_vec(&seen) {
+        let _ = fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
+        let _ = fs::write(file, b);
+    }
+    out
+}
+
+#[cfg(not(target_os = "macos"))]
+fn removed_in(_file: &Path, _installed: &[App], _h: &Path, _min_gone: u64, _now: u64) -> Vec<App> {
+    vec![]
+}
+
+/// Removed apps whose leftovers the person hasn't been told about yet; marks them told.
+pub fn untold_removed_apps(min_gone: u64) -> Vec<App> {
+    let list = removed_apps(min_gone);
+    let Ok(b) = fs::read(seen_file()) else { return vec![] };
+    let Ok(mut seen) = serde_json::from_slice::<Vec<Seen>>(&b) else { return vec![] };
+    let mut out = vec![];
+    for a in list {
+        if let Some(s) = seen.iter_mut().find(|s| s.id == a.id && !s.told) {
+            s.told = true;
+            out.push(a);
+        }
+    }
+    if let Ok(b) = serde_json::to_vec(&seen) {
+        let _ = fs::write(seen_file(), b);
+    }
+    out
+}
+
+/// While Claybroom keeps running (menu bar), look once a minute for apps that were removed
+/// outside it and say once, in a notification, what each left behind.
+pub fn watch_removed_apps() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    // ponytail: the watcher and the Apps screen can both rewrite apps-seen.json; the last write wins.
+    ONCE.call_once(|| { std::thread::spawn(|| loop {
+        if crate::schedule::read_settings().alert_leftovers {
+            for a in untold_removed_apps(LEFTOVER_WAIT_SECS) {
+                crate::shell::notify(&format!(
+                    "{} was removed but left {} behind. Open Claybroom › Apps to clean it up.",
+                    a.name,
+                    crate::clean::fmt_size(a.total())
+                ));
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }); });
+}
+
+/// How long an app must be gone before its leftovers are offered in a notification.
+pub const LEFTOVER_WAIT_SECS: u64 = 60;
 
 // ---------- startup items ----------
 
@@ -618,4 +736,57 @@ pub fn remove(item: &StartItem) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("launchctl").args(["unload", &item.location]).status();
     crate::clean::remove_one(std::path::Path::new(&item.location), true)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    fn app(id: &str, name: &str) -> App {
+        App { name: name.into(), path: Some(PathBuf::from(format!("/Applications/{name}.app"))), size: None, last_used: None, leftovers: vec![], uninstall_cmd: None, selected: false, id: id.into(), measured: false }
+    }
+
+    #[test]
+    fn a_removed_app_offers_only_its_own_leftovers_and_an_update_offers_nothing() {
+        let h = std::env::temp_dir().join(format!("claybroom-removed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&h);
+        let lib = h.join("Library");
+        for d in ["Caches/com.x.gone", "Caches/com.x.gone.helper", "Application Support/Gone", "Caches/com.x.stays"] {
+            fs::create_dir_all(lib.join(d)).unwrap();
+            fs::write(lib.join(d).join("f"), "data").unwrap();
+        }
+        fs::create_dir_all(lib.join("Preferences")).unwrap();
+        fs::write(lib.join("Preferences/com.x.gone.plist"), "p").unwrap();
+        let file = h.join("apps-seen.json");
+        let (gone, helper, stays, noid) = (app("com.x.gone", "Gone"), app("com.x.gone.helper", "Gone Helper"), app("com.x.stays", "Stays"), app("", "NoId"));
+        let all = vec![gone.clone(), helper.clone(), stays.clone(), noid.clone()];
+        let t = 1_000_000;
+
+        // The first look only remembers what's installed.
+        assert!(removed_in(&file, &all, &h, 0, t).is_empty());
+        // Gone is dragged to the Trash; NoId too, but an app without a bundle id is never tracked.
+        let now = vec![helper.clone(), stays.clone()];
+        let found = removed_in(&file, &now, &h, 0, t + 1);
+        assert_eq!(found.len(), 1, "only Gone");
+        let mut paths: Vec<String> = found[0].leftovers.iter().map(|l| l.1.strip_prefix(&lib).unwrap().to_string_lossy().into_owned()).collect();
+        paths.sort();
+        // Its own files, never the helper's folder (com.x.gone.helper also starts with its id).
+        assert_eq!(paths, ["Application Support/Gone", "Caches/com.x.gone", "Preferences/com.x.gone.plist"]);
+        assert!(found[0].path.is_none() && found[0].can_uninstall());
+        // A notification waits until it has been gone a minute (an update replaces it in seconds).
+        assert!(removed_in(&file, &now, &h, 60, t + 30).is_empty());
+        assert_eq!(removed_in(&file, &now, &h, 60, t + 61).len(), 1);
+        // It came back (reinstalled or updated): nothing to offer.
+        assert!(removed_in(&file, &all, &h, 0, t + 70).is_empty());
+        // Removed again and its leftovers cleaned: it's forgotten.
+        assert_eq!(removed_in(&file, &now, &h, 0, t + 80).len(), 1);
+        for d in ["Caches/com.x.gone", "Application Support/Gone", "Preferences/com.x.gone.plist"] {
+            let p = lib.join(d);
+            let _ = fs::remove_dir_all(&p).or_else(|_| fs::remove_file(&p));
+        }
+        assert!(removed_in(&file, &now, &h, 0, t + 90).is_empty());
+        let seen: Vec<Seen> = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert!(seen.iter().all(|s| s.id != "com.x.gone"));
+        let _ = fs::remove_dir_all(&h);
+    }
 }

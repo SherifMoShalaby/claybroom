@@ -91,7 +91,7 @@ AI tools can only look until you turn on **Let AI tools clean junk** in the same
 ## Safe by default
 
 - **Nothing personal goes without your yes.** Only junk that apps rebuild is ticked for you. Personal files go to the **Trash**, and one copy of every duplicate is always kept.
-- **Your AI can't go around Claybroom.** It never names a file: it picks items from Claybroom's own scan, and Claybroom checks each one again just before cleaning. Saved passwords, apps and anything inside app data are off-limits to AI tools.
+- **Your AI can't go around Claybroom.** It never names a file: it picks items from Claybroom's own scan, and Claybroom checks each one again just before cleaning. Saved passwords, apps and startup items are off-limits to AI tools, and large files or duplicates inside app data and the Photos library are never offered.
 - **The rules are written down and tested.** [`MECHANICS.md`](MECHANICS.md) lists every folder, limit and default, and the test suite fails if the app does something else. AI cleaning had a [security review](docs/security-review.md) before it shipped.
 - **Nothing leaves your computer.** The only network request is an update check, off by default.
 

@@ -127,6 +127,14 @@ decoder elsewhere.
   Scripts}` and `$TMPDIR`, by bundle id or name. The app and its leftovers go to the Trash.
   Windows runs the app's own uninstaller. Linux removes Flatpak and Snap apps, and apps owned by
   dpkg/apt, rpm/dnf or pacman (through pkexec).
+* macOS, apps removed some other way (dragged to the Trash, say): Claybroom remembers the bundle
+  ids it has seen installed. One that's gone is listed on the Apps screen as "removed, files left
+  behind", with only the leftovers above. Never ticked; they go to the Trash. A leftover that a
+  still-installed app would also match is left alone, and apps without a bundle id aren't tracked.
+  While Claybroom runs in the menu bar it checks **once a minute**, and once an app has been gone
+  for **60 seconds** (an update replaces it in seconds) a notification says what it left behind,
+  once. Settings › Alerts: **Tell me when a removed app leaves files behind** is **on**. Apps
+  removed before Claybroom first saw them aren't found.
 * Startup items: login items, launch agents and launch daemons. Off moves the item to Claybroom's
   own store so On can put it back. System-wide items need an administrator.
 * Items the system refuses for lack of permission can be removed with the system's own
