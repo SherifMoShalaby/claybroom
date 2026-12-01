@@ -142,6 +142,16 @@ struct Page {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct DupPage {
+    scan_id: String,
+    /// A group id ("d3") to page through all of its copies; without it, groups are listed.
+    group_id: Option<String>,
+    offset: Option<usize>,
+    /// 1-50, default 20.
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum PhotoGroup {
     /// Blurry, too dark or bright, or low-contrast.
@@ -154,6 +164,8 @@ enum PhotoGroup {
 struct ListPhotos {
     scan_id: String,
     group: PhotoGroup,
+    /// With `similar`: a group id ("s3") to page through all of its photos.
+    group_id: Option<String>,
     offset: Option<usize>,
     /// 1-50, default 20.
     limit: Option<usize>,
@@ -178,8 +190,21 @@ struct ListApps {
 
 pub(crate) type Out = Result<String, String>;
 
-pub(crate) fn out(v: Value) -> Out {
+pub(crate) fn out(mut v: Value) -> Out {
+    drop_nulls(&mut v);
     Ok(serde_json::to_string(&v).unwrap_or_default())
+}
+
+/// Leave out empty fields: an absent key says the same as null, in fewer tokens.
+fn drop_nulls(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            m.retain(|_, x| !x.is_null());
+            m.values_mut().for_each(drop_nulls);
+        }
+        Value::Array(a) => a.iter_mut().for_each(drop_nulls),
+        _ => {}
+    }
 }
 
 #[tool_router]
@@ -314,10 +339,18 @@ impl Server {
         })
     }
 
-    #[tool(description = "Duplicate groups of a finished scan, most wasted space first, paged. In each group `suggested_keep` marks the copy Claybroom would keep (the newest).", annotations(read_only_hint = true, open_world_hint = false))]
-    fn list_duplicates(&self, Parameters(a): Parameters<Page>) -> Out {
+    #[tool(description = "Duplicate groups of a finished scan, most wasted space first, paged. Each group gives its number of copies, the size of one copy, the space the extra copies take, the copy Claybroom would keep (`keep`) and up to 4 others; `more` counts the rest. Pass group_id (e.g. \"d3\") to page through every copy of one group.", annotations(read_only_hint = true, open_world_hint = false))]
+    fn list_duplicates(&self, Parameters(a): Parameters<DupPage>) -> Out {
         self.with(&a.scan_id, |f| {
             let groups = f.dups.as_deref().unwrap_or_default();
+            let copy = |gi: usize, fi: usize, c: &clean::DupFile| json!({ "id": format!("d{gi}.{fi}"), "location": self.place(&c.path), "modified": date(Some(c.modified)) });
+            if let Some(gid) = &a.group_id {
+                let gi = group_index(gid, 'd').filter(|g| *g < groups.len()).ok_or("Unknown group_id: use an id like \"d3\" from list_duplicates.")?;
+                let files: Vec<(usize, &clean::DupFile)> = groups[gi].files.iter().enumerate().collect();
+                let (page, next) = paged(&files, a.offset, a.limit);
+                let list: Vec<Value> = page.iter().map(|(fi, c)| { let mut v = copy(gi, *fi, c); v["keep"] = json!(!c.selected); v }).collect();
+                return Ok(json!({ "group": gid, "copies": list, "total": files.len(), "next_offset": next }));
+            }
             let start = a.offset.unwrap_or(0).min(groups.len());
             let (page, next) = paged(groups, a.offset, a.limit);
             let list: Vec<Value> = page
@@ -325,20 +358,35 @@ impl Server {
                 .enumerate()
                 .map(|(k, g)| {
                     let gi = start + k;
-                    let copies: Vec<Value> = g.files.iter().enumerate().map(|(fi, c)| json!({ "id": format!("d{gi}.{fi}"), "name": self.name(&c.path), "location": self.place(&c.path), "modified": secs(Some(c.modified)), "suggested_keep": !c.selected })).collect();
-                    json!({ "kind": format!("{:?}", g.kind).to_lowercase(), "bytes_each": g.size, "size_each": clean::fmt_size(g.size), "copies": copies })
+                    let keep = g.files.iter().position(|c| !c.selected).unwrap_or(0);
+                    let others: Vec<Value> = g.files.iter().enumerate().filter(|(fi, _)| *fi != keep).take(SHOWN - 1).map(|(fi, c)| copy(gi, fi, c)).collect();
+                    let extra = g.size * g.files.len().saturating_sub(1) as u64;
+                    json!({
+                        "group": format!("d{gi}"), "kind": format!("{:?}", g.kind).to_lowercase(), "copies": g.files.len(),
+                        "size_each": clean::fmt_size(g.size), "extra": clean::fmt_size(extra),
+                        "keep": copy(gi, keep, &g.files[keep]), "others": others, "more": g.files.len().saturating_sub(SHOWN),
+                    })
                 })
                 .collect();
             Ok(json!({ "groups": list, "total": groups.len(), "next_offset": next, "scanned": f.dups.is_some() }))
         })
     }
 
-    #[tool(description = "Weak photos (blurry, too dark or bright, low contrast) or groups of look-alike photos from a finished scan, paged. Never returns image data.", annotations(read_only_hint = true, open_world_hint = false))]
+    #[tool(description = "Weak photos (blurry, too dark or bright, low contrast) or groups of look-alike photos from a finished scan, paged. A similar group gives its photo count, total size, the photo Claybroom would keep (the sharpest) and up to 4 others; `more` counts the rest. Pass group_id (e.g. \"s3\") to page through every photo of one group. Never returns image data.", annotations(read_only_hint = true, open_world_hint = false))]
     fn list_photos(&self, Parameters(a): Parameters<ListPhotos>) -> Out {
         self.with(&a.scan_id, |f| {
             let empty = photos::PhotoResults::default();
             let r = f.photos.as_ref().unwrap_or(&empty);
-            let one = |id: String, p: &photos::Photo| json!({ "id": id, "name": self.name(&p.path), "location": self.place(&p.path), "bytes": p.size, "reason": p.reason, "suggested_remove": p.selected, "in_photos_library": p.library_id.is_some() });
+            let one = |id: String, p: &photos::Photo| {
+                let mut v = json!({ "id": id, "location": self.place(&p.path), "size": clean::fmt_size(p.size), "suggested_remove": p.selected });
+                if !p.reason.is_empty() {
+                    v["reason"] = json!(p.reason);
+                }
+                if p.library_id.is_some() {
+                    v["in_photos_library"] = json!(true);
+                }
+                v
+            };
             Ok(match a.group {
                 PhotoGroup::Weak => {
                     let start = a.offset.unwrap_or(0).min(r.bad.len());
@@ -346,9 +394,28 @@ impl Server {
                     json!({ "photos": page.iter().enumerate().map(|(k, p)| one(format!("w{}", start + k), p)).collect::<Vec<_>>(), "total": r.bad.len(), "next_offset": next, "scanned": f.photos.is_some() })
                 }
                 PhotoGroup::Similar => {
+                    if let Some(gid) = &a.group_id {
+                        let gi = group_index(gid, 's').filter(|g| *g < r.similar.len()).ok_or("Unknown group_id: use an id like \"s3\" from list_photos.")?;
+                        let all: Vec<(usize, &photos::Photo)> = r.similar[gi].iter().enumerate().collect();
+                        let (page, next) = paged(&all, a.offset, a.limit);
+                        return Ok(json!({ "group": gid, "photos": page.iter().map(|(i, p)| one(format!("s{gi}.{i}"), p)).collect::<Vec<_>>(), "total": all.len(), "next_offset": next }));
+                    }
                     let start = a.offset.unwrap_or(0).min(r.similar.len());
                     let (page, next) = paged(&r.similar, a.offset, a.limit);
-                    json!({ "groups": page.iter().enumerate().map(|(k, g)| g.iter().enumerate().map(|(i, p)| one(format!("s{}.{i}", start + k), p)).collect::<Vec<_>>()).collect::<Vec<_>>(), "total": r.similar.len(), "next_offset": next, "scanned": f.photos.is_some() })
+                    let list: Vec<Value> = page
+                        .iter()
+                        .enumerate()
+                        .map(|(k, g)| {
+                            let gi = start + k;
+                            let keep = g.iter().position(|p| !p.selected).unwrap_or(0);
+                            let others: Vec<Value> = g.iter().enumerate().filter(|(i, _)| *i != keep).take(SHOWN - 1).map(|(i, p)| one(format!("s{gi}.{i}"), p)).collect();
+                            json!({
+                                "group": format!("s{gi}"), "photos": g.len(), "size": clean::fmt_size(g.iter().map(|p| p.size).sum()),
+                                "keep": one(format!("s{gi}.{keep}"), &g[keep]), "others": others, "more": g.len().saturating_sub(SHOWN),
+                            })
+                        })
+                        .collect();
+                    json!({ "groups": list, "total": r.similar.len(), "next_offset": next, "scanned": f.photos.is_some() })
                 }
             })
         })
@@ -556,6 +623,20 @@ pub(crate) fn slug(title: &str) -> String {
 pub(crate) fn text(s: &str, max: usize) -> String {
     let t: String = s.chars().filter(|c| !c.is_control() && !('\u{202A}'..='\u{202E}').contains(c) && !('\u{2066}'..='\u{2069}').contains(c)).collect();
     if t.chars().count() > max { t.chars().take(max - 1).collect::<String>() + "…" } else { t }
+}
+
+/// Members shown per duplicate or similar-photo group (the kept one and 4 others); the rest are
+/// paged with group_id. Groups of 50-100 photos made one page ~30,000 tokens (docs/mcp-results-review.md).
+const SHOWN: usize = 5;
+
+/// "d3" → 3 (with prefix 'd').
+fn group_index(id: &str, prefix: char) -> Option<usize> {
+    id.strip_prefix(prefix)?.parse().ok()
+}
+
+/// A date the AI can read: "2026-03-14" (local time).
+fn date(t: Option<SystemTime>) -> Option<String> {
+    t.map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d").to_string())
 }
 
 fn paged<T>(v: &[T], offset: Option<usize>, limit: Option<usize>) -> (&[T], Option<usize>) {

@@ -218,11 +218,16 @@ fn an_ai_tool_can_scan_and_read_results() {
     assert!(!err && scan["state"] == "done", "{scan}");
     let (_, dups) = c.call("list_duplicates", json!({"scan_id": scan["scan_id"]}));
     assert_eq!(dups["total"], 1, "{dups}");
-    let copies = dups["groups"][0]["copies"].as_array().unwrap();
+    let g = &dups["groups"][0];
+    assert_eq!((g["copies"].as_u64(), g["others"].as_array().map(Vec::len), g["more"].as_u64()), (Some(2), Some(1), Some(0)), "{g}");
+    // Every copy of the group, with the kept one marked.
+    let (_, all) = c.call("list_duplicates", json!({"scan_id": scan["scan_id"], "group_id": g["group"]}));
+    let copies = all["copies"].as_array().unwrap();
     assert_eq!(copies.len(), 2);
     let home_text = home.root.to_string_lossy().into_owned();
     assert!(copies.iter().all(|c| c["location"].as_str().unwrap().starts_with('~') && !c["location"].as_str().unwrap().contains(&home_text)), "home stays private: {copies:?}");
-    assert_eq!(copies.iter().filter(|c| c["suggested_keep"] == true).count(), 1);
+    assert_eq!(copies.iter().filter(|c| c["keep"] == true).count(), 1);
+    assert_eq!(copies.iter().find(|c| c["keep"] == true).unwrap()["id"], g["keep"]["id"]);
     drop(c);
     // Read-only: everything is still there.
     assert!(home.root.join("Downloads/report (1).pdf").exists() && home.download().exists());
