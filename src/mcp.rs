@@ -279,23 +279,41 @@ impl Server {
         self.status_of(&a.scan_id)
     }
 
-    #[tool(description = "What a finished scan found: per junk category its id, size, item count and the recommended (safe) part; duplicate, photo, app and startup totals. Use the category ids with list_items.", annotations(read_only_hint = true, open_world_hint = false))]
+    #[tool(description = "What a finished scan found, enough to answer \"what's taking space and what's safe to clean\" in one call. Per junk category: what it is (`about`), whether it comes back by itself (`comes_back`), whether cleaning deletes it for good or moves it to the Trash (`disposal`), its size, the part Claybroom recommends, and its 3 biggest items. Empty categories are listed once in `already_clean`. Also duplicate, photo, app and startup totals, and `done`: the scopes this scan covered. Use the category ids with list_items for more items.", annotations(read_only_hint = true, open_world_hint = false))]
     fn scan_summary(&self, Parameters(a): Parameters<Id>) -> Out {
         self.with(&a.scan_id, |f| {
             let mut v = json!({});
+            let done: Vec<&str> = [("junk", f.junk.is_some()), ("duplicates", f.dups.is_some()), ("photos", f.photos.is_some()), ("apps", f.apps.is_some()), ("startup", f.startup.is_some())]
+                .into_iter()
+                .filter(|x| x.1)
+                .map(|x| x.0)
+                .collect();
+            v["done"] = json!(done);
             if let Some(cats) = &f.junk {
+                let running = clean::running_processes();
                 let list: Vec<Value> = cats
                     .iter()
-                    .map(|c| {
-                        json!({
-                            "category": slug(&c.title), "title": c.title, "items": c.items.len(), "bytes": c.size(), "size": clean::fmt_size(c.size()),
-                            "recommended_items": c.selected_count(), "recommended_bytes": c.selected_size(),
+                    .enumerate()
+                    .filter(|(_, c)| !c.items.is_empty())
+                    .map(|(ci, c)| {
+                        let mut top: Vec<(usize, &clean::Item)> = c.items.iter().enumerate().collect();
+                        top.sort_by(|x, y| y.1.size.cmp(&x.1.size));
+                        let top: Vec<Value> = top.iter().take(3).map(|(ii, i)| self.item(ci, *ii, i, &running)).collect();
+                        let mut cat = json!({
+                            "category": slug(&c.title), "title": c.title, "comes_back": comes_back(&c.title),
                             "disposal": if c.to_trash { "trash" } else { "delete" },
-                        })
+                            "items": c.items.len(), "size": clean::fmt_size(c.size()),
+                            "recommended_items": c.selected_count(), "recommended": clean::fmt_size(c.selected_size()), "top": top,
+                        });
+                        if !c.tip.is_empty() {
+                            cat["about"] = json!(c.tip);
+                        }
+                        cat
                     })
                     .collect();
+                let clean_ones: Vec<String> = cats.iter().filter(|c| c.items.is_empty()).map(|c| slug(&c.title)).collect();
                 let rec: u64 = cats.iter().map(|c| c.selected_size()).sum();
-                v["junk"] = json!({ "categories": list, "recommended_bytes": rec, "recommended": clean::fmt_size(rec) });
+                v["junk"] = json!({ "categories": list, "already_clean": clean_ones, "recommended_bytes": rec, "recommended": clean::fmt_size(rec) });
             }
             if let Some(g) = &f.dups {
                 let extra: u64 = g.iter().map(|g| g.size * g.files.iter().filter(|f| f.selected).count() as u64).sum();
@@ -331,10 +349,8 @@ impl Server {
             let mut items: Vec<(usize, &clean::Item)> = c.items.iter().enumerate().collect();
             items.sort_by(|x, y| y.1.size.cmp(&x.1.size));
             let (page, next) = paged(&items, a.offset, a.limit);
-            let list: Vec<Value> = page
-                .iter()
-                .map(|(ii, i)| json!({ "id": format!("j{ci}.{ii}"), "name": self.name(&i.path), "location": self.place(&i.path), "bytes": i.size, "size": clean::fmt_size(i.size), "modified": secs(i.modified), "recommended": i.selected, "browser": i.app }))
-                .collect();
+            let running = clean::running_processes();
+            let list: Vec<Value> = page.iter().map(|(ii, i)| self.item(ci, *ii, i, &running)).collect();
             Ok(json!({ "category": a.category, "items": list, "total": items.len(), "next_offset": next }))
         })
     }
@@ -440,7 +456,7 @@ impl Server {
             let (page, next) = paged(&list, a.offset, a.limit);
             let v: Vec<Value> = page
                 .iter()
-                .map(|x| json!({ "name": text(&x.name, 120), "bytes": x.size, "leftovers_bytes": x.leftovers.iter().map(|l| l.2).sum::<u64>(), "total": clean::fmt_size(x.total()), "last_used": secs(x.last_used), "unused": crate::super_clean::is_unused(x, &s) }))
+                .map(|x| json!({ "name": text(&x.name, 120), "size": clean::fmt_size(x.total()), "leftovers": clean::fmt_size(x.leftovers.iter().map(|l| l.2).sum::<u64>()), "last_used": date(x.last_used), "unused": crate::super_clean::is_unused(x, &s) }))
                 .collect();
             Ok(json!({ "apps": v, "total": list.len(), "next_offset": next, "scanned": f.apps.is_some() }))
         })
@@ -522,8 +538,19 @@ impl Server {
         out(f(r)?)
     }
 
-    pub(crate) fn name(&self, p: &Path) -> Option<String> {
-        (self.privacy != Privacy::Minimal).then(|| text(&p.file_name().unwrap_or(p.as_os_str()).to_string_lossy(), 120))
+
+    /// One junk item as the AI sees it: where it is (per privacy mode), its size and date, whether
+    /// Claybroom recommends it, and whether its app is open (then the clean skips it).
+    fn item(&self, ci: usize, ii: usize, i: &clean::Item, running: &[String]) -> Value {
+        let mut v = json!({ "id": format!("j{ci}.{ii}"), "location": self.place(&i.path), "size": clean::fmt_size(i.size), "modified": date(i.modified), "recommended": i.selected });
+        // The location holds the name; minimal mode shows neither, nor which app.
+        if let Some(app) = i.app.filter(|_| self.privacy != Privacy::Minimal) {
+            v["app"] = json!(app);
+        }
+        if i.procs.iter().any(|n| running.iter().any(|r| r == n)) {
+            v["app_open"] = json!(true);
+        }
+        v
     }
 
     /// A progress line ("Scanning /Users/ana/Desktop/…") under the privacy mode: no path at all
@@ -625,6 +652,12 @@ pub(crate) fn text(s: &str, max: usize) -> String {
     if t.chars().count() > max { t.chars().take(max - 1).collect::<String>() + "…" } else { t }
 }
 
+/// Whether a junk category refills by itself after cleaning (caches, logs) or is gone for good
+/// (the Trash, downloads, large files, cookies, history).
+fn comes_back(title: &str) -> bool {
+    matches!(title, "App caches" | "Log Files" | "Developer leftovers" | "AI tools" | "Junk on external drives" | "Web cache" | "Caches")
+}
+
 /// Members shown per duplicate or similar-photo group (the kept one and 4 others); the rest are
 /// paged with group_id. Groups of 50-100 photos made one page ~30,000 tokens (docs/mcp-results-review.md).
 const SHOWN: usize = 5;
@@ -645,9 +678,6 @@ fn paged<T>(v: &[T], offset: Option<usize>, limit: Option<usize>) -> (&[T], Opti
     (&v[start..end], (end < v.len()).then_some(end))
 }
 
-fn secs(t: Option<SystemTime>) -> Option<u64> {
-    t.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs())
-}
 
 /// A hard-to-guess token from the OS-seeded hasher keys. ponytail: ids only point into what this
 /// server holds; the safety gates are the Settings switch and the person's yes, not the id.
@@ -708,6 +738,5 @@ mod tests {
         let p = clean::home().join("Downloads/x.zip");
         assert_eq!(s.place(&p).as_deref(), Some(Path::new("~").join("Downloads/x.zip").to_str().unwrap()));
         assert_eq!(Server::new(Privacy::Minimal).place(&p), None);
-        assert_eq!(Server::new(Privacy::Minimal).name(&p), None);
     }
 }

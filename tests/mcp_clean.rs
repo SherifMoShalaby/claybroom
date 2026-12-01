@@ -228,6 +228,21 @@ fn an_ai_tool_can_scan_and_read_results() {
     assert!(copies.iter().all(|c| c["location"].as_str().unwrap().starts_with('~') && !c["location"].as_str().unwrap().contains(&home_text)), "home stays private: {copies:?}");
     assert_eq!(copies.iter().filter(|c| c["keep"] == true).count(), 1);
     assert_eq!(copies.iter().find(|c| c["keep"] == true).unwrap()["id"], g["keep"]["id"]);
+
+    // One summary call says what each category is, whether it comes back, and its biggest items.
+    let (_, junk) = c.call("scan_start", json!({"scope": "junk", "wait_secs": 20}));
+    let (_, sum) = c.call("scan_summary", json!({"scan_id": junk["scan_id"]}));
+    assert_eq!(sum["done"], json!(["junk"]), "{sum}");
+    let cats = sum["junk"]["categories"].as_array().unwrap();
+    assert!(cats.iter().all(|c| c["items"].as_u64() > Some(0) && c["top"].as_array().is_some_and(|t| !t.is_empty() && t.len() <= 3)), "{sum}");
+    let caches = cats.iter().find(|c| c["category"] == "app_caches").expect("app caches");
+    assert!(caches["comes_back"] == true && caches["about"].as_str().is_some_and(|a| a.contains("rebuilt")) && caches["disposal"] == "delete", "{caches}");
+    let dl = cats.iter().find(|c| c["category"] == "downloads").expect("downloads");
+    assert!(dl["comes_back"] == false && dl["disposal"] == "trash", "{dl}");
+    assert!(sum["junk"]["already_clean"].as_array().is_some_and(|a| a.iter().any(|x| x == "log_files")), "{sum}");
+    let item = &caches["top"][0];
+    assert!(item["location"].as_str().unwrap().starts_with('~') && item["size"].is_string() && item.get("bytes").is_none() && item.get("browser").is_none(), "{item}");
+    assert!(item["modified"].as_str().is_some_and(|d| d.len() == 10 && d.as_bytes()[4] == b'-'), "ISO date: {item}");
     drop(c);
     // Read-only: everything is still there.
     assert!(home.root.join("Downloads/report (1).pdf").exists() && home.download().exists());
