@@ -163,7 +163,7 @@ struct DupPage {
     /// A group id ("d3") to page through all of its copies; without it, groups are listed.
     group_id: Option<String>,
     offset: Option<usize>,
-    /// 1-50, default 20.
+    /// 1-50; default 10 groups, or 20 copies with group_id.
     limit: Option<usize>,
 }
 
@@ -410,7 +410,7 @@ impl Server {
                 return Ok(json!({ "group": gid, "copies": list, "total": files.len(), "next_offset": next }));
             }
             let start = a.offset.unwrap_or(0).min(groups.len());
-            let (page, next) = paged(groups, a.offset, a.limit);
+            let (page, next) = paged_by(groups, a.offset, a.limit, GROUPS_PER_PAGE);
             let list: Vec<Value> = page
                 .iter()
                 .enumerate()
@@ -459,7 +459,7 @@ impl Server {
                         return Ok(json!({ "group": gid, "photos": page.iter().map(|(i, p)| one(format!("s{gi}.{i}"), p)).collect::<Vec<_>>(), "total": all.len(), "next_offset": next }));
                     }
                     let start = a.offset.unwrap_or(0).min(r.similar.len());
-                    let (page, next) = paged(&r.similar, a.offset, a.limit);
+                    let (page, next) = paged_by(&r.similar, a.offset, a.limit, GROUPS_PER_PAGE);
                     let list: Vec<Value> = page
                         .iter()
                         .enumerate()
@@ -772,8 +772,15 @@ fn date(t: Option<SystemTime>) -> Option<String> {
 }
 
 fn paged<T>(v: &[T], offset: Option<usize>, limit: Option<usize>) -> (&[T], Option<usize>) {
+    paged_by(v, offset, limit, 20)
+}
+
+/// Groups list 10 at a time by default: each shows up to 5 members.
+const GROUPS_PER_PAGE: usize = 10;
+
+fn paged_by<T>(v: &[T], offset: Option<usize>, limit: Option<usize>, default: usize) -> (&[T], Option<usize>) {
     let start = offset.unwrap_or(0).min(v.len());
-    let end = (start + limit.unwrap_or(20).clamp(1, 50)).min(v.len());
+    let end = (start + limit.unwrap_or(default).clamp(1, 50)).min(v.len());
     (&v[start..end], (end < v.len()).then_some(end))
 }
 
