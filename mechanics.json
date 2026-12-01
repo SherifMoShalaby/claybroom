@@ -108,6 +108,12 @@
       "estimated": true
     },
     {
+      "name": "duplicates kept on a date tie",
+      "group": "duplicates",
+      "value": "the copy outside Downloads, Desktop and the Trash",
+      "source": "Claybroom default"
+    },
+    {
       "name": "move duplicates to trash default",
       "group": "duplicates",
       "value": true,

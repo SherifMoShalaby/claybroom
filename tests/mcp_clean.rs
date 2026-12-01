@@ -231,6 +231,9 @@ fn an_ai_tool_can_scan_and_read_results() {
 
     // One summary call says what each category is, whether it comes back, and its biggest items.
     let (_, junk) = c.call("scan_start", json!({"scope": "junk", "wait_secs": 20}));
+    assert!(junk.get("replaced").is_none(), "the first junk scan replaces nothing: {junk}");
+    let (_, again) = c.call("scan_start", json!({"scope": "duplicates", "folders": ["~/Documents"], "wait_secs": 20}));
+    assert_eq!(again["replaced"], scan["scan_id"], "a second duplicate scan says it replaced the first: {again}");
     let (_, sum) = c.call("scan_summary", json!({"scan_id": junk["scan_id"]}));
     assert_eq!(sum["done"], json!(["junk"]), "{sum}");
     let cats = sum["junk"]["categories"].as_array().unwrap();

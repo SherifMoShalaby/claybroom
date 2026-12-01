@@ -99,6 +99,7 @@ Extras:
   place; `.DS_Store`, `Thumbs.db`, `desktop.ini` don't count).
 * Groups: Pictures, Songs, Videos, Documents, Others (by extension). Preselect: Keep newest
   (default) / Keep oldest / Select none. A warning appears when every copy in a group is ticked.
+* When copies have the same date, the one kept is the one outside Downloads, the Desktop and the Trash.
 
 ## Photos
 

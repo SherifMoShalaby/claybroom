@@ -1175,11 +1175,19 @@ pub enum Preselect {
     None,
 }
 
+/// Downloads, the Desktop and the Trash: places files pass through rather than live.
+pub(crate) fn passing_through(p: &Path) -> bool {
+    let h = home();
+    [h.join("Downloads"), h.join("Desktop"), h.join(".Trash")].into_iter().chain(downloads()).any(|d| p.starts_with(d)) || p.components().any(|c| c.as_os_str() == ".Trashes")
+}
+
 pub fn preselect(groups: &mut [DupGroup], how: Preselect) {
     for g in groups {
+        // On a date tie, keep the copy that lives somewhere settled, not one passing through
+        // Downloads, the Desktop or the Trash.
         let keep = match how {
-            Preselect::KeepNewest => g.files.iter().enumerate().max_by_key(|(_, f)| f.modified).map(|x| x.0),
-            Preselect::KeepOldest => g.files.iter().enumerate().min_by_key(|(_, f)| f.modified).map(|x| x.0),
+            Preselect::KeepNewest => g.files.iter().enumerate().max_by_key(|(_, f)| (f.modified, !passing_through(&f.path))).map(|x| x.0),
+            Preselect::KeepOldest => g.files.iter().enumerate().min_by_key(|(_, f)| (f.modified, passing_through(&f.path))).map(|x| x.0),
             Preselect::None => None,
         };
         for (i, f) in g.files.iter_mut().enumerate() {
@@ -1782,6 +1790,22 @@ mod tests {
         for c in scan_junk(&Settings::default(), &p, false) {
             println!("{:<28} {:>10} {:>5} items, {} selected", c.title, fmt_size(c.size()), c.items.len(), c.selected_count());
         }
+    }
+
+    #[test]
+    fn duplicates_keep_the_settled_copy_on_a_tie() {
+        let t = SystemTime::now();
+        let f = |p: PathBuf, m| DupFile { path: p, modified: m, selected: false };
+        let h = home();
+        let mut g = vec![DupGroup { size: 1, kind: Kind::Others, files: vec![f(h.join("Downloads/a.zip"), t), f(h.join("Documents/a.zip"), t), f(h.join("Desktop/a.zip"), t)] }];
+        preselect(&mut g, Preselect::KeepNewest);
+        assert_eq!(g[0].files.iter().map(|f| f.selected).collect::<Vec<_>>(), [true, false, true]);
+        preselect(&mut g, Preselect::KeepOldest);
+        assert_eq!(g[0].files.iter().map(|f| f.selected).collect::<Vec<_>>(), [true, false, true]);
+        // A newer copy still wins, wherever it is.
+        g[0].files[0].modified = t + std::time::Duration::from_secs(60);
+        preselect(&mut g, Preselect::KeepNewest);
+        assert!(!g[0].files[0].selected);
     }
 
     #[test]

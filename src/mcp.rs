@@ -105,6 +105,8 @@ pub struct Server {
 struct ScanStart {
     scope: Scope,
     /// Folders inside the home folder to look in for duplicates and large files, e.g. "~/Projects".
+    /// Duplicates are found only among the files inside these folders: to see whether files in one
+    /// folder have copies elsewhere, leave this out (the whole home folder) and look at the locations.
     /// Default: the home folder (duplicates) and Claybroom's settings (large files).
     folders: Option<Vec<String>>,
     /// Wait up to this many seconds (0-25) for the scan to finish before answering.
@@ -251,15 +253,17 @@ impl Server {
         out(json!({ "disks": v }))
     }
 
-    #[tool(description = "Start a scan and return its scan_id. Scopes: junk (caches, logs, Trash, downloads, developer leftovers, large files, browser data), duplicates, photos, apps, startup, or all. Scans can take minutes; pass wait_secs to wait, then poll scan_status. Starting a scope that is already running returns the running scan. `folders` (inside the home folder only) narrows the duplicate and large-file search.", annotations(read_only_hint = true, open_world_hint = false))]
+    #[tool(description = "Start a scan and return its scan_id. Scopes: junk (caches, logs, Trash, downloads, developer leftovers, large files, browser data), duplicates, photos, apps, startup, or all. Scans can take minutes; pass wait_secs to wait, then poll scan_status. Starting a scope that is already running returns the running scan. `folders` (inside the home folder only) narrows the duplicate and large-file search; duplicates are then found only among the files inside those folders. A new scan of a scope replaces the earlier one (the answer says which).", annotations(read_only_hint = true, open_world_hint = false))]
     async fn scan_start(&self, Parameters(a): Parameters<ScanStart>) -> Out {
         let folders = a.folders.as_deref().unwrap_or_default().iter().map(|f| in_home(f)).collect::<Result<Vec<_>, _>>()?;
+        let mut replaced: Option<String> = None;
         let id = {
             let mut scans = self.scans.lock().unwrap();
             if let Some((id, _)) = scans.iter().find(|(_, s)| s.scope == a.scope && s.folders == folders && s.found.lock().unwrap().is_none()) {
                 id.clone()
             } else {
-                // Only the newest scan of each scope is kept (results can be large).
+                // Only the newest scan of each scope is kept (results can be large): say which one went.
+                replaced = scans.iter().find(|(_, s)| s.scope == a.scope).map(|(id, _)| id.clone());
                 scans.retain(|_, s| s.scope != a.scope);
                 let id = format!("scan_{}", token());
                 let (progress, found) = (clean::Progress::default(), Arc::new(Mutex::new(None)));
@@ -270,7 +274,16 @@ impl Server {
             }
         };
         self.wait(&id, a.wait_secs).await;
-        self.status_of(&id)
+        let st = self.status_of(&id)?;
+        match replaced {
+            Some(old) => {
+                let mut v: Value = serde_json::from_str(&st).unwrap_or_default();
+                v["replaced"] = json!(old);
+                v["note"] = json!("This scan replaced the earlier one of the same scope: its scan_id no longer has results.");
+                out(v)
+            }
+            None => Ok(st),
+        }
     }
 
     #[tool(description = "Progress of a scan. Pass wait_secs (0-25) to wait for it to finish.", annotations(read_only_hint = true, open_world_hint = false))]

@@ -139,6 +139,15 @@ pub fn measure() -> Value {
         put("duplicates preselect default", json!(rule), "which copy stayed unticked after a scan");
         let _ = fs::remove_dir_all(&d);
     }
+    {
+        let h = clean::home();
+        let t = SystemTime::now();
+        let f = |p: &str| clean::DupFile { path: h.join(p), modified: t, selected: false };
+        let mut g = vec![clean::DupGroup { size: 1, kind: clean::Kind::Others, files: vec![f("Downloads/x"), f("Desktop/x"), f(".Trash/x"), f("Documents/x")] }];
+        clean::preselect(&mut g, clean::Preselect::KeepNewest);
+        let kept = g[0].files.iter().find(|x| !x.selected).map(|x| x.path.strip_prefix(&h).unwrap().to_string_lossy().into_owned());
+        put("duplicates kept on a date tie", json!(if kept.as_deref() == Some("Documents/x") { "the copy outside Downloads, Desktop and the Trash" } else { "other" }), "same-date copies in Downloads, Desktop, Trash and Documents");
+    }
     put("move duplicates to trash default", json!(s.dup_to_trash), "default settings");
 
     // Uninstaller
