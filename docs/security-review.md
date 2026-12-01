@@ -1,6 +1,6 @@
 # Security review brief: Claybroom's MCP cleaning tools
 
-**For:** an outside reviewer. **Status:** the code is on `master` but is not in any release: it builds only with the Cargo feature `mcp-clean`, which is off by default. This review is the last gate before a release may include it (`docs/mcp-design.md`, Decisions 5).
+**For:** an outside reviewer. **Status:** shipped in v0.1.13 (Cargo feature `mcp-clean`, now on by default). The first review was AI-run (see "Fixed after a first, AI-run review"); an outside review is still welcome, through GitHub private security reports.
 
 **In scope:** `src/mcp_clean.rs` (about 525 lines) and `src/mcp_broker.rs` (about 230 lines), plus the code they call to remove files. **Time:** about 1 to 2 days.
 

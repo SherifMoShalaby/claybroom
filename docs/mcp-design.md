@@ -645,6 +645,8 @@ Startup-item toggling stays out: it is reversible, but system items start admini
 
 ## Phase 2 status (2026-11-29)
 
+**Shipped in v0.1.13 (2026-12-02).** `mcp-clean` is a default feature. Gates met: stable `claybroom.exe`, the Full Disk Access broker, a security review (AI-run, all 14 findings fixed, CLAY-26) and an interactive yes from Claude Code moving a download to the Trash (CLAY-27). The mechanics rows are in.
+
 Built behind the off-by-default Cargo feature `mcp-clean` (`src/mcp_clean.rs`, `tests/mcp_clean.rs`), so release builds stay read-only:
 
 - `plan_clean`, `commit_clean`, `cancel_plan`; item ids in every `list_*` result; `scan_start` takes `folders` (inside home only, canonicalised).
@@ -653,7 +655,7 @@ Built behind the off-by-default Cargo feature `mcp-clean` (`src/mcp_clean.rs`, `
 - Personal files are forced to the Trash; one copy of every duplicate or look-alike group is always kept, re-checked at commit so two plans can't take every copy; Photos-library photos are refused.
 - Revalidation at commit (link, type, folder, protected and denied roots, mtime for personal items), `without_running` again, limits, one commit per 30 s, `clean.lock`, `mcp-audit.jsonl`, and `mcp-log.json` for Statistics.
 
-Tests: `tests/mcp_clean.rs` covers a "no", an unticked "yes", the switch off, single-use plans, a client without prompts, and a confirmed clean; the Trash move of a confirmed personal file is tested on Linux only. On macOS the `trash` crate asks Finder (`osascript`, output captured), so it may need Automation permission for the AI tool: **unverified**.
+Tests: `tests/mcp_clean.rs` covers a "no", an unticked "yes", the switch off, single-use plans, a client without prompts, and a confirmed clean; the Trash move of a confirmed personal file is tested on Linux only. On macOS the `trash` crate asks Finder (`osascript`, output captured); verified 2026-12-02 from interactive Claude Code through the broker (CLAY-27): a confirmed download went to the Trash with no extra permission prompt.
 
 Driven from Claude Code (2.1.296, headless `claude -p` with a one-off `--mcp-config`, 2026-11-30): it scanned, planned and committed app caches (cleaned, audit client `claude-code`), and its commit for the Trash removed nothing because a headless run can't give a yes. The one-clean-per-30-seconds refusal now keeps the plan, so the agent commits the same plan after waiting. MRTR is built (2026-11-30): a `2026-07-28` client's `commit_clean` gets an `input_required` result with the confirmation form and the plan id as `requestState`; only a retry for a plan that was sent the form, with `inputResponses.confirm` accepted and `remove: true`, cleans. Not built yet: `open_in_claybroom`, periodic Statistics ingest while the GUI runs, the mechanics rows (added when the feature ships). Ship gates: the stable `claybroom.exe` is done (v0.1.2); the outside security review is open; the macOS Full Disk Access broker is done (below).
 

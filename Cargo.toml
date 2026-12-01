@@ -7,10 +7,11 @@ license = "MIT"
 repository = "https://github.com/SherifMoShalaby/claybroom"
 
 [features]
-default = ["mcp"]
+default = ["mcp", "mcp-clean"]
 # `claybroom --mcp`: a Model Context Protocol server for AI tools (see docs/mcp-design.md).
 mcp = ["dep:rmcp", "dep:tokio", "dep:schemars"]
-# Cleaning tools for --mcp. Off until the ship gates in docs/mcp-design.md (Decisions) are met.
+# Cleaning tools for --mcp (in releases since v0.1.13). Still off at run time until the person turns on
+# Settings › AI tools › "Let AI tools clean junk". `--no-default-features --features mcp` builds a read-only server.
 mcp-clean = ["mcp", "rmcp/elicitation"]
 
 [dependencies]

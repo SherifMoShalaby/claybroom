@@ -17,12 +17,12 @@ cargo test -- --ignored --nocapture          # read-only scans of the real compu
 ./target/release/claybroom --page clutter    # open a screen directly (quick|clutter|browser|duplicates|photos|apps|startup|monitor|stats|settings|tray)
 ./target/release/claybroom --page clutter --scan --screenshot out.png   # screenshot after the scan (--during: while scanning)
 ./target/release/claybroom --mechanics out.json   # measure what the build does, no window
-./target/release/claybroom --mcp [--privacy minimal|names|full]   # MCP server on stdio for AI tools (read-only)
+./target/release/claybroom --mcp [--privacy minimal|names|full]   # MCP server on stdio for AI tools (scans; cleaning once the person allows it)
 ./target/release/claybroom --connect [--list|--remove] [tool…]   # add itself to AI tools' configs (src/connect.rs), then self-test
-cargo test --test mcp_clean                  # drives --mcp end to end over stdio (read-only tools)
+cargo test --test mcp_clean                  # drives --mcp end to end over stdio, cleaning included, in a temp home
 ./target/release/claybroom --archive-sessions [days|--list|--restore <file>]   # pack old Claude Code sessions (src/archive.rs)
 ./target/release/claybroom --undo [id]           # list cleans that Trashed things, or put one back (src/undo.rs)
-cargo test --features mcp-clean              # also the MCP cleaning tools (same file, in a temp home)
+cargo test --no-default-features --features mcp   # the read-only MCP build (no cleaning tools)
 # Debug builds read CLAYBROOM_TEST_HOME as the home folder on every OS (Windows ignores HOME); the stdio tests use it.
 sh packaging/macos-dmg.sh                    # universal .app + dist/Claybroom-v<version>.dmg
 sh packaging/homebrew-cask.sh                # dist/claybroom.rb for the dmg (own tap; homebrew/cask needs notarisation)
@@ -53,7 +53,7 @@ PR from the SherifMoShalaby/winget-pkgs fork, using the `PACKAGES_TOKEN` secret 
   settings) are UI. `kit.rs` = theme, fonts, icons, widgets; `illus.rs` = code-drawn animated illustrations.
 - `super_clean.rs` runs every scanner at once and splits results into "Safe to clean now" vs "Your call"
   (never pre-ticked); its "See all" reuses the existing screens with the same results.
-- `mcp.rs` (Cargo feature `mcp`, on by default): `--mcp` serves read-only scan tools with rmcp; tokio only starts in that mode. The cleaning tools (`plan_clean`/`commit_clean`/`cancel_plan`) are in `mcp_clean.rs` behind the off-by-default `mcp-clean` feature, which must stay out of releases until the ship gates in `docs/mcp-design.md` (Decisions) are met. `mcp_broker.rs` (same feature, macOS): `--mcp` pipes to a `--mcp-broker` process started via `open` so Claybroom's own Full Disk Access applies. Nothing in an MCP scan path may write to stdout (it's the protocol stream).
+- `mcp.rs` (Cargo feature `mcp`, on by default): `--mcp` serves read-only scan tools with rmcp; tokio only starts in that mode. The cleaning tools (`plan_clean`/`commit_clean`/`cancel_plan`) are in `mcp_clean.rs` behind the `mcp-clean` feature (default, shipped since v0.1.13); they remove nothing until the person turns on "Let AI tools clean junk". `mcp_broker.rs` (same feature, macOS): `--mcp` pipes to a `--mcp-broker` process started via `open` so Claybroom's own Full Disk Access applies. Nothing in an MCP scan path may write to stdout (it's the protocol stream).
 - `tray.rs` + `panel.rs`: menu-bar/tray icon; the main window turns into the panel (`--page tray`) and keeps
   running when closed. `tour.rs`: first run (macOS Full Disk Access guide). `shell.rs`: Finder Quick Action /
   Explorer menu / GNOME script and notifications.
@@ -63,7 +63,7 @@ PR from the SherifMoShalaby/winget-pkgs fork, using the `PACKAGES_TOKEN` secret 
 
 - **Safety**: all removal goes through `clean::remove_path`, which refuses anything `protected()` (`/System/`,
   `/`, plus estimated Windows/Linux system dirs). Personal files go to the Trash (`trash` crate); only
-  regenerable junk is deleted for good. Nothing is removed without a confirmation (the one exception: in `mcp-clean` builds, regenerable junk once the person turned on "Let AI tools clean junk"). Cleans take `clean::CleanLock` (`clean.lock`, shared by the window, the scheduled job and MCP). Saved passwords/autofill are
+  regenerable junk is deleted for good. Nothing is removed without a confirmation (the one exception: regenerable junk via AI tools, once the person turned on "Let AI tools clean junk"). Cleans take `clean::CleanLock` (`clean.lock`, shared by the window, the scheduled job and MCP). Saved passwords/autofill are
   never ticked for you or cleaned on a schedule; running browsers are skipped.
 - **Mechanics sheet**: cleaning rules and thresholds are described in `MECHANICS.md`; unchecked values are
   marked *estimated* (all Windows/Linux paths).

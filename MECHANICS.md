@@ -7,8 +7,8 @@ that haven't been checked on that operating system yet.
 
 ## Safety
 
-* Nothing is removed without a Clean button and a confirmation. The one exception: in builds with AI cleaning
-  (`mcp-clean`, not released yet), once the person turns on "Let AI tools clean junk", an AI tool may delete
+* Nothing is removed without a Clean button and a confirmation. The one exception: with AI cleaning
+  (since v0.1.13), once the person turns on "Let AI tools clean junk", an AI tool may delete
   regenerable junk (caches, logs, developer leftovers) without a prompt each time; everything else still needs
   the person's yes.
 * Personal files (Downloads, large files, duplicates, photos) go to the Trash. Regenerable junk
@@ -165,7 +165,16 @@ Updates are downloaded by the person, never installed silently.
 `claybroom --mcp` answers AI tools over stdin/stdout. Settings › AI tools: **Let AI tools use
 Claybroom** is **on** (when off, only a status saying so answers, checked on every request); what
 they see when their setup passes no `--privacy` is **file names and `~/` locations** (also: sizes and
-counts only, or full paths). Cleaning by AI tools is not in released builds.
+counts only, or full paths).
+
+Cleaning by AI tools (since v0.1.13): **Let AI tools clean junk** is **off**. When on, an AI tool
+may delete regenerable junk without a prompt; personal files, emptying the Trash and browser data
+need the person's yes in the AI tool's own prompt every time, and passwords, apps, startup items and
+AI models are never cleaned by AI tools. Personal files go to the Trash, and one copy of every
+duplicate or look-alike group is always kept. A plan expires after **10 minutes** and holds at most
+**2000 items** or **20 GB**; cleans are at least **30 seconds** apart, shared by every AI tool. Each
+clean is written to `mcp-audit.jsonl` and listed in Settings › AI tools. macOS: **Let AI tools use
+Claybroom's Full Disk Access** is **off**.
 
 ## How this file is checked against the build
 

@@ -22,7 +22,7 @@ sh packaging/cut-release.sh prepare <version>
 ```
 
 This checks that you're on master, the tree is clean, you're in sync with origin, and the tag is new. It then
-bumps Cargo.toml, runs `cargo test` and `cargo test --features mcp-clean`, commits "Bump version to X" and tags vX.
+bumps Cargo.toml, runs `cargo test` and `cargo test --no-default-features --features mcp`, commits "Bump version to X" and tags vX.
 If tests fail, it undoes the bump and stops. Fix the cause, don't skip.
 
 ## 2. Publish (leaves the computer)
@@ -52,7 +52,7 @@ and match its voice). Rules:
 - `## What's new`: one bullet per change a person would notice, written as what they can now do. Put the bold
   lead-in first, then the detail. Name the screen (Settings › AI tools, the Done screen) and any CLI flag.
 - `## Behind the scenes` only for CI/packaging changes worth knowing; skip it otherwise.
-- Never describe what isn't in this build. The `mcp-clean` cleaning tools stay unmentioned until they ship.
+- Never describe what isn't in this build.
   Check every claim against the code or MECHANICS.md. If the app itself didn't change, say so.
 - `## Downloads`: the table below, with the version filled in, then the Upgrading paragraph, then
   `**Full list of changes:** https://github.com/SherifMoShalaby/claybroom/compare/v<prev>...v<version>`.

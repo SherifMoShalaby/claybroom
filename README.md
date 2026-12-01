@@ -67,11 +67,11 @@ All files are on the **[latest release](https://github.com/SherifMoShalaby/clayb
 
 ## Ask your AI
 
-Add Claybroom to Claude Code, Claude Desktop, Codex or Cursor, then ask "what's taking space?" or "which duplicates can go?". **Settings › AI tools › CONNECT** adds Claybroom to every AI tool it finds and checks that it answers. AI tools can only look for now; you clean in Claybroom. Details: [docs/ai-tools.md](docs/ai-tools.md).
+Add Claybroom to Claude Code, Claude Desktop, Codex or Cursor, then ask "what's taking space?" or "which duplicates can go?". **Settings › AI tools › CONNECT** adds Claybroom to every AI tool it finds and checks that it answers. Turn on **Let AI tools clean junk** and the AI can clean too: junk right away, anything personal only after your yes in its own prompt. Details: [docs/ai-tools.md](docs/ai-tools.md).
 
 ## Safe by default
 
-Nothing is removed without your confirmation. Only junk that apps rebuild is ticked for you. Personal files go to the **Trash**, system folders are never touched, and saved passwords are never ticked. The exact rules are in [`MECHANICS.md`](MECHANICS.md), and the test suite checks the build against them. The only network request is an update check, off by default.
+Nothing is removed without your confirmation (or, for junk only, your switch that lets AI tools clean it). Only junk that apps rebuild is ticked for you. Personal files go to the **Trash**, system folders are never touched, and saved passwords are never ticked. The exact rules are in [`MECHANICS.md`](MECHANICS.md), and the test suite checks the build against them. The only network request is an update check, off by default.
 
 ## FAQ
 

@@ -1,5 +1,5 @@
-//! Cleaning over MCP (Cargo feature `mcp-clean`, off until the ship gates in docs/mcp-design.md
-//! are met). The AI tool never names a path: it picks item ids from a scan this server holds,
+//! Cleaning over MCP (Cargo feature `mcp-clean`, on by default and in releases since v0.1.13;
+//! it does nothing until the person turns on the Settings switch). The AI tool never names a path: it picks item ids from a scan this server holds,
 //! `plan_clean` freezes them into a short-lived plan, and `commit_clean` re-checks every item
 //! before removing it. The safety doesn't depend on the model:
 //! - nothing is removed unless the person turned on Settings › "Let AI tools clean junk";

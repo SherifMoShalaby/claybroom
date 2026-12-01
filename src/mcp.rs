@@ -1,6 +1,6 @@
 //! `claybroom --mcp`: a Model Context Protocol server on stdin/stdout, so AI tools (Claude Code,
-//! Claude Desktop, Codex, Cursor…) can see what Claybroom would clean. The default build is
-//! read-only; the cleaning tools are in `mcp_clean.rs` behind the `mcp-clean` feature.
+//! Claude Desktop, Codex, Cursor…) can see what Claybroom would clean. These tools are read-only;
+//! the cleaning tools are in `mcp_clean.rs` behind the `mcp-clean` feature (on by default).
 //!
 //! Scans run on their own thread (they can outlast a client's tool timeout) and are referred to by
 //! a `scan_id`. Results are JSON text, paged, with home-relative locations by default.

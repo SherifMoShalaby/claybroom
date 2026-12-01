@@ -387,6 +387,45 @@
       "group": "photos",
       "value": true,
       "source": "Claybroom default"
+    },
+    {
+      "name": "AI tools clean junk default",
+      "group": "safety",
+      "value": false,
+      "source": "Claybroom default"
+    },
+    {
+      "name": "AI tools categories cleaned without asking",
+      "group": "safety",
+      "value": "App caches, Log Files, Developer leftovers, Web cache, AI tools, Junk on external drives",
+      "source": "Claybroom default (docs/mcp-design.md); everything else needs a yes or is never cleaned by AI tools"
+    },
+    {
+      "name": "AI tools plan expires after",
+      "group": "safety",
+      "value": 600,
+      "unit": "seconds",
+      "source": "Claybroom default"
+    },
+    {
+      "name": "AI tools gap between cleans",
+      "group": "safety",
+      "value": 30,
+      "unit": "seconds",
+      "source": "Claybroom default"
+    },
+    {
+      "name": "AI tools plan maximum items",
+      "group": "safety",
+      "value": 2000,
+      "source": "Claybroom default"
+    },
+    {
+      "name": "AI tools plan maximum size",
+      "group": "safety",
+      "value": 20000000000,
+      "unit": "bytes",
+      "source": "Claybroom default"
     }
   ]
 }

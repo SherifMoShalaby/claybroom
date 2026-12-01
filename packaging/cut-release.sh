@@ -34,7 +34,7 @@ prepare)
     sed -i.bak "s/^version = \"$CUR\"/version = \"$V\"/" Cargo.toml && rm -f Cargo.toml.bak
     cargo build -q
     LOG=$(mktemp)
-    for f in "" "--features mcp-clean"; do
+    for f in "" "--no-default-features --features mcp"; do
         echo "== cargo test $f"
         # shellcheck disable=SC2086
         if ! cargo test -q $f >"$LOG" 2>&1; then

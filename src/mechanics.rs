@@ -216,6 +216,18 @@ pub fn measure() -> Value {
     put("photos library default", json!(s.photos_library), "default settings");
     put("super clean steps", json!(crate::super_clean::STEPS.iter().map(|x| x.1).collect::<Vec<_>>().join(", ")), "steps the Super Clean scan runs");
 
+    // Cleaning by AI tools
+    #[cfg(feature = "mcp-clean")]
+    {
+        use crate::mcp_clean as m;
+        put("AI tools clean junk default", json!(s.mcp_clean), "default settings");
+        put("AI tools categories cleaned without asking", json!(["App caches", "Log Files", "Developer leftovers", "Web cache", "AI tools", "AI models", "Junk on external drives", "Trash", "Downloads", "Large Files", "Browsing history", "Cookies", "Saved passwords", "Autofill", "Duplicates", "Photos"].iter().filter(|t| m::tier(t, Path::new("/x")) == Some(m::Tier::Junk)).copied().collect::<Vec<_>>().join(", ")), "the tier table asked for each category title");
+        put("AI tools plan expires after", json!(m::PLAN_SECS), "the plan limit the commit checks");
+        put("AI tools gap between cleans", json!(m::COMMIT_GAP_SECS), "the pause every AI clean waits for");
+        put("AI tools plan maximum items", json!(m::MAX_ITEMS), "the plan limit");
+        put("AI tools plan maximum size", json!(m::MAX_BYTES), "the plan limit");
+    }
+
     // Browser Cleaning
     put("scheduled cleaning options", json!(crate::schedule::FREQ_NAMES.join(", ")), "choices of each browser's schedule");
     put("scheduled cleaning default", json!(crate::schedule::FREQ_NAMES[crate::schedule::Schedule::default().freq]), "default schedule");

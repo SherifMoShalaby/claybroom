@@ -1,6 +1,6 @@
 # Using Claybroom with AI tools (MCP)
 
-Claybroom answers questions from AI tools like Claude Code, Claude Desktop, Codex and Cursor through the [Model Context Protocol](https://modelcontextprotocol.io): "what's taking space?", "which duplicates can go?". It's **read-only for now**: the AI can scan and list, and you clean in the Claybroom window.
+Claybroom answers questions from AI tools like Claude Code, Claude Desktop, Codex and Cursor through the [Model Context Protocol](https://modelcontextprotocol.io): "what's taking space?", "which duplicates can go?". The AI can scan and list. It can also clean, but only after you turn that on, and personal files still need your yes every time.
 
 ## Set it up
 
@@ -63,6 +63,18 @@ An AI tool can narrow a duplicate or large-file scan to folders inside your home
 
 The scan runs with the AI tool's permissions. Without Full Disk Access for that tool (Terminal, Claude…), the Trash, Mail downloads and some browser data stay hidden. Claybroom says so in its results.
 
-## What's next
+## Cleaning from an AI tool
 
-Safe cleaning from AI tools is built and tested, but it stays out of releases until an outside security review. With it, the AI can clean junk, and only you can say yes to personal files, in the AI tool's own prompt. The design is in [`mcp-design.md`](mcp-design.md).
+Off until you turn on **Settings › AI tools › Let AI tools clean junk**. Then:
+
+- **Junk** (app caches, logs, developer leftovers, web caches, AI tools' caches) is cleaned without asking.
+- **Personal things** (downloads, large files, duplicates, photos, browsing history, cookies) and **emptying the Trash** need your yes every time, in the AI tool's own prompt. Personal files go to the Trash, and one copy of every duplicate or look-alike group is always kept.
+- **Never by an AI tool:** saved passwords, autofill, apps, startup items and AI models. Clean those in the Claybroom window.
+- Files inside `~/Library`, `AppData` and the Photos library are never offered. The AI can't name a path itself: it picks items from Claybroom's own scan, and Claybroom checks each one again just before it cleans.
+- A plan expires after 10 minutes, and cleans are at least 30 seconds apart.
+
+Every clean is listed under **What AI tools cleaned** in Settings › AI tools. Anything that went to the Trash can be put back from the Trash. An AI tool that can't show a prompt can still clean junk, but never anything personal.
+
+On macOS, **Let AI tools use Claybroom's Full Disk Access** (off) lets an AI tool's scans see what Claybroom itself can see, without giving the AI tool Full Disk Access.
+
+The design and its safety review are in [`mcp-design.md`](mcp-design.md) and [`security-review.md`](security-review.md).
