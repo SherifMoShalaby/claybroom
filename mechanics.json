@@ -45,6 +45,13 @@
       "source": "Claybroom default: all but the newest version"
     },
     {
+      "name": "archive Claude Code sessions older than",
+      "group": "clutter",
+      "value": 60,
+      "unit": "days",
+      "source": "Claybroom default (docs/ai-tools-storage.md)"
+    },
+    {
       "name": "trash deletes empty folders",
       "group": "clutter",
       "value": true,

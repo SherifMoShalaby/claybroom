@@ -31,6 +31,7 @@ sysinfo = "0.40.4"
 trash = "5.4.0"
 tray-icon = "0.27.0"
 walkdir = "2.5.1"
+zstd = { version = "0.13", default-features = false }
 
 [target."cfg(windows)".dependencies]
 winreg = "0.56.0"

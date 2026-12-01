@@ -1200,6 +1200,77 @@ impl Sweep {
     }
 
     /// Settings › AI tools: let AI tools (Claude Code, Codex, Cursor…) read Claybroom's scans over MCP.
+    /// Settings › AI tools: archive old Claude Code sessions and put them back (src/archive.rs).
+    fn old_sessions(&mut self, ui: &mut egui::Ui) {
+        use crate::archive;
+        ui.add_space(8.0);
+        ui.label(b("Old Claude Code sessions", 18.0));
+        ui.add_space(4.0);
+        ui.label(format!("Claude Code keeps every session as a file. Sessions older than {} days can be packed about 3 times smaller into Claybroom's folder, and put back whenever you need them.", archive::DEFAULT_DAYS));
+        ui.add_space(6.0);
+        if let Some(v) = crate::poll(&mut self.arch_job) {
+            self.arch = Some(v);
+        }
+        if self.arch.is_none() && self.arch_job.is_none() {
+            self.arch_job = Some(crate::spawn(ui.ctx(), || archive::snapshot(None)));
+        }
+        let Some(st) = self.arch.clone() else {
+            ui.label(muted("Looking for old sessions..."));
+            return;
+        };
+        let busy = self.arch_job.is_some();
+        let mut job: Option<Box<dyn FnOnce() -> archive::Snapshot + Send>> = None;
+        let (n, bytes) = st.old;
+        if n == 0 {
+            ui.label(muted(format!("No sessions older than {} days.", archive::DEFAULT_DAYS)));
+        } else if !self.arch_confirm {
+            ui.horizontal(|ui| {
+                ui.label(format!("{n} session(s) older than {} days, {}.", archive::DEFAULT_DAYS, fmt_size(bytes)));
+                if !busy && kit::outline(ui, "ARCHIVE THEM") {
+                    self.arch_confirm = true;
+                }
+            });
+        } else {
+            ui.label(format!("Pack {n} session(s) ({}) into an archive and move the originals to the Trash? Claybroom checks the archive before anything moves.", fmt_size(bytes)));
+            ui.horizontal(|ui| {
+                if kit::primary(ui, if busy { "ARCHIVING..." } else { "ARCHIVE" }, !busy) {
+                    job = Some(Box::new(|| {
+                        let msg = match archive::archive(archive::DEFAULT_DAYS) {
+                            Ok(r) => format!("Archived {} session(s): {} packed into {}. The originals are in the Trash.", r.sessions, fmt_size(r.original), fmt_size(r.packed)),
+                            Err(e) => format!("Nothing was archived: {e}."),
+                        };
+                        archive::snapshot(Some(msg))
+                    }));
+                }
+                if !busy && kit::outline(ui, "CANCEL") {
+                    self.arch_confirm = false;
+                }
+            });
+        }
+        for a in &st.archives {
+            ui.horizontal(|ui| {
+                ui.label(format!("{}: {} session(s), {} packed into {}", a.month, a.sessions, fmt_size(a.original), fmt_size(a.packed)));
+                if !busy && kit::outline(ui, "RESTORE") {
+                    let path = a.path.clone();
+                    job = Some(Box::new(move || {
+                        let msg = match archive::restore(&path) {
+                            Ok(r) => std::iter::once(format!("Put back {} file(s).", r.restored)).chain(r.notes).collect::<Vec<_>>().join(" "),
+                            Err(e) => format!("Couldn't restore: {e}."),
+                        };
+                        archive::snapshot(Some(msg))
+                    }));
+                }
+            });
+        }
+        if let Some(m) = &st.message {
+            ui.label(muted(m));
+        }
+        if let Some(f) = job {
+            self.arch_confirm = false;
+            self.arch_job = Some(crate::spawn(ui.ctx(), f));
+        }
+    }
+
     fn ai_tools_tab(&mut self, ui: &mut egui::Ui) {
         let section = |ui: &mut egui::Ui, t: &str| {
             ui.add_space(8.0);
@@ -1268,6 +1339,10 @@ impl Sweep {
         }
         ui.add_space(6.0);
         ui.label(muted("These use this copy of Claybroom. If you move or replace it, copy the setup again."));
+
+        if crate::archive::claude_dir().is_dir() {
+            self.old_sessions(ui);
+        }
 
         let s = &mut self.saved.settings;
         section(ui, "What AI tools see");

@@ -4,6 +4,7 @@
 //! Claybroom: a free, open-source disk cleaner for macOS, Windows and Linux.
 
 mod apps;
+mod archive;
 mod browser_pro;
 mod schedule;
 mod clean;
@@ -106,6 +107,29 @@ fn main() -> eframe::Result {
     #[cfg(all(feature = "mcp-clean", target_os = "macos"))]
     if args.iter().any(|a| a == "--mcp-broker") {
         mcp_broker::serve();
+        return Ok(());
+    }
+    // `--archive-sessions [days] | --list | --restore <file>`: pack old Claude Code sessions (src/archive.rs).
+    if let Some(i) = args.iter().position(|a| a == "--archive-sessions") {
+        let next = args.get(i + 1).map(String::as_str);
+        let gb = clean::fmt_size;
+        let lines: Vec<String> = match next {
+            Some("--list") => archive::archives().iter().map(|a| format!("{}  {} sessions, {} packed into {}", a.path.display(), a.sessions, gb(a.original), gb(a.packed))).collect(),
+            Some("--restore") => match args.get(i + 2).map(|p| archive::restore(std::path::Path::new(p))) {
+                Some(Ok(r)) => std::iter::once(format!("Restored {} file(s), {} already there.", r.restored, r.skipped)).chain(r.notes).collect(),
+                Some(Err(e)) => vec![format!("Couldn't restore: {e}")],
+                None => vec!["--restore needs an archive file (see --archive-sessions --list)".into()],
+            },
+            _ => {
+                let days = next.and_then(|d| d.parse().ok()).unwrap_or(archive::DEFAULT_DAYS);
+                match archive::archive(days) {
+                    Ok(r) if r.sessions == 0 => vec![format!("No Claude Code sessions older than {days} days.")],
+                    Ok(r) => vec![format!("Archived {} session(s): {} packed into {} in {} archive(s); originals moved to the Trash.", r.sessions, gb(r.original), gb(r.packed), r.archives.len())],
+                    Err(e) => vec![format!("Couldn't archive: {e}")],
+                }
+            }
+        };
+        println!("{}", lines.join("\n"));
         return Ok(());
     }
     // `--scheduled-clean`: what the hourly background job runs (Settings › Browser Cleaning, Trash).
@@ -372,6 +396,10 @@ struct Sweep {
     /// Settings › AI tools › Connect: the running job and what it reported, one line per tool.
     ai_connect_job: Option<Receiver<Vec<String>>>,
     ai_connect_log: Vec<String>,
+    /// Settings › AI tools › old Claude Code sessions: the running job, what it found, and whether ARCHIVE was pressed once.
+    arch_job: Option<Receiver<archive::Snapshot>>,
+    arch: Option<archive::Snapshot>,
+    arch_confirm: bool,
     /// One progress per Super Clean step (they run at the same time).
     super_steps: Vec<Progress>,
     /// Held while busy: keeps macOS from throttling a hidden window's work.
@@ -554,6 +582,9 @@ impl Sweep {
             ai_copied: None,
             ai_connect_job: None,
             ai_connect_log: Vec::new(),
+            arch_job: None,
+            arch: None,
+            arch_confirm: false,
             super_steps: vec![],
             awake: None,
             update_job: None,

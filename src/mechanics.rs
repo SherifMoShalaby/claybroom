@@ -93,6 +93,7 @@ pub fn measure() -> Value {
         let ai: Vec<String> = clean::AI_TOOL_CACHES.iter().map(|(_, rel, in_app, _)| if *in_app { format!("~/Library/Application Support/{rel}") } else { format!("~/{rel}") }).collect();
         put("AI tools folders (macOS)", json!(ai.join(", ")), "the AI tools rule's folders (contents cleaned, folder kept)");
         put("AI tools old versions (macOS)", json!(clean::AI_OLD_VERSIONS.iter().map(|r| format!("~/Library/Application Support/{r}")).collect::<Vec<_>>().join(", ")), "folders where all but the newest version are listed");
+        put("archive Claude Code sessions older than", json!(crate::archive::DEFAULT_DAYS), "the age Settings › AI tools offers to archive");
         put("protected folder", json!(["/System/", "/Library/", "/Users/"].iter().filter(|p| clean::protected(&Path::new(p).join("x"))).copied().collect::<Vec<_>>().join(", ")), "asked which system folders refuse removal");
     }
     let samples = [(".DS_Store", false), (".VolumeIcon.icns", false), ("._x", false), (".fseventsd", true), (".Spotlight-V100", true), (".TemporaryItems", true), ("photo.jpg", false), ("Documents", true)];

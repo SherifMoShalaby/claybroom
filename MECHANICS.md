@@ -39,6 +39,19 @@ AI tools (estimated): the same folders under `%APPDATA%` (Windows) or `~/.config
 Linux (estimated): app caches = `~/.cache`; system cache = `/var/cache`; logs = `/var/log`;
 Trash = `~/.local/share/Trash/{files,info}`.
 
+## Old Claude Code sessions (Settings › AI tools)
+
+* A session is `~/.claude/projects/<project>/<id>.jsonl` with its `<id>/` folder and `~/.claude/file-history/<id>/`.
+  It's offered when none of its files changed in the last **60 days**. Nothing is ticked or archived without
+  pressing ARCHIVE twice.
+* One archive per month in Claybroom's folder (`archives/claude-code-YYYY-MM.claybroom.zst`): zstd level 9
+  with long-range matching, an index with each file's size, date and BLAKE3 hash.
+* The archive is read back and checked against the index and the originals before the originals move to
+  the **Trash**.
+* Restore puts files back at the same place with their dates and never overwrites a file that exists (the
+  archive is then kept). A fully restored archive goes to the Trash. Claude Code's own `cleanupPeriodDays`
+  (30 days by default) is reported, never changed.
+
 ## Thresholds and defaults
 
 | Setting | Options | Default |
