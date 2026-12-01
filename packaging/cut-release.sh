@@ -92,7 +92,12 @@ publish)
     # The title ends with the version ("New package: … version 0.1.10", "Update: … to 0.1.10"), so 0.1.1 doesn't match 0.1.10.
     WPR=$(gh pr list -R microsoft/winget-pkgs --author SherifMoShalaby --state all --search "Claybroom.Claybroom in:title" --json title,url \
         --jq "[.[] | select(.title | endswith(\" $V\"))][0].url // empty" 2>/dev/null || true)
-    [ -n "$WPR" ] || fail "no winget-pkgs pull request for $V"
+    if [ -z "$WPR" ]; then
+        # The publish job skips winget while an earlier Claybroom PR is still open.
+        OPEN=$(gh pr list -R microsoft/winget-pkgs --author SherifMoShalaby --state open --search "Claybroom.Claybroom in:title" --json url --jq '.[0].url // empty' 2>/dev/null || true)
+        [ -n "$OPEN" ] || fail "no winget-pkgs pull request for $V"
+        WPR="skipped: $OPEN is still open"
+    fi
     echo "  $WPR"
     echo "== $TAG is out: https://github.com/$REPO/releases/tag/$TAG (no notes yet)"
     ;;
