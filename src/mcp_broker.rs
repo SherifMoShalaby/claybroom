@@ -40,7 +40,20 @@ fn usable(p: &Path) -> bool {
 }
 
 fn hello(privacy: Privacy) -> String {
-    format!("{{\"claybroom_broker\":{PROTOCOL},\"privacy\":\"{}\"}}\n", format!("{privacy:?}").to_lowercase())
+    format!(
+        "{{\"claybroom_broker\":{PROTOCOL},\"version\":\"{}\",\"privacy\":\"{}\"}}\n",
+        env!("CARGO_PKG_VERSION"),
+        format!("{privacy:?}").to_lowercase()
+    )
+}
+
+/// This broker's program file was replaced since it started (an update): it's running old code.
+fn replaced() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    static AT_START: std::sync::OnceLock<Option<(u64, u64)>> = std::sync::OnceLock::new();
+    let id = || std::env::current_exe().ok().and_then(|e| std::fs::metadata(e).ok()).map(|m| (m.dev(), m.ino()));
+    let start = *AT_START.get_or_init(id);
+    start.is_some() && id() != start
 }
 
 /// The Claybroom.app this binary is in, if any (…/Claybroom.app/Contents/MacOS/claybroom).
@@ -125,6 +138,7 @@ pub fn pipe(privacy: Privacy) -> bool {
 /// `claybroom --mcp-broker`: serve MCP on the socket until idle. Started by `open`, so it has no
 /// terminal; it never opens a window, the tray or writes settings.
 pub fn serve() {
+    replaced(); // remember which program file this broker started from
     let sock = socket();
     if !usable(&sock) || !schedule::read_settings().mcp_broker {
         return;
@@ -209,6 +223,14 @@ async fn session(stream: tokio::net::UnixStream) -> std::io::Result<()> {
     if v["claybroom_broker"] != PROTOCOL {
         return Ok(()); // the pipe falls back to serving in-process
     }
+    // Another version is asking. If this broker's own app was updated under it, step aside so
+    // the newer one can start; either way, don't answer with code of another version.
+    if v["version"] != env!("CARGO_PKG_VERSION") {
+        if replaced() {
+            std::process::exit(0);
+        }
+        return Ok(());
+    }
     w.write_all(b"ok\n").await?;
     let mut server = Server::new(Privacy::parse(v["privacy"].as_str()));
     server.via_broker = true;
@@ -232,7 +254,9 @@ mod tests {
 
     #[test]
     fn hello_names_the_protocol_and_privacy() {
+        assert!(!replaced(), "this test binary wasn't replaced while running");
         let v: serde_json::Value = serde_json::from_str(&hello(Privacy::Minimal)).unwrap();
+        assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(v["claybroom_broker"], PROTOCOL);
         assert_eq!(v["privacy"], "minimal");
         assert!(!usable(&PathBuf::from("/".repeat(120))));
