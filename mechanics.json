@@ -52,6 +52,13 @@
       "source": "Claybroom default (docs/ai-tools-storage.md)"
     },
     {
+      "name": "undo list keeps cleans for",
+      "group": "clutter",
+      "value": 90,
+      "unit": "days",
+      "source": "Claybroom default"
+    },
+    {
       "name": "trash deletes empty folders",
       "group": "clutter",
       "value": true,

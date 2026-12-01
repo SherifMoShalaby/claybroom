@@ -21,6 +21,7 @@ cargo test -- --ignored --nocapture          # read-only scans of the real compu
 ./target/release/claybroom --connect [--list|--remove] [tool…]   # add itself to AI tools' configs (src/connect.rs), then self-test
 cargo test --test mcp_clean                  # drives --mcp end to end over stdio (read-only tools)
 ./target/release/claybroom --archive-sessions [days|--list|--restore <file>]   # pack old Claude Code sessions (src/archive.rs)
+./target/release/claybroom --undo [id]           # list cleans that Trashed things, or put one back (src/undo.rs)
 cargo test --features mcp-clean              # also the MCP cleaning tools (same file, in a temp home)
 # Debug builds read CLAYBROOM_TEST_HOME as the home folder on every OS (Windows ignores HOME); the stdio tests use it.
 sh packaging/macos-dmg.sh                    # universal .app + dist/Claybroom-v<version>.dmg

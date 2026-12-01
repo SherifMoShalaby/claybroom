@@ -94,6 +94,7 @@ pub fn measure() -> Value {
         put("AI tools folders (macOS)", json!(ai.join(", ")), "the AI tools rule's folders (contents cleaned, folder kept)");
         put("AI tools old versions (macOS)", json!(clean::AI_OLD_VERSIONS.iter().map(|r| format!("~/Library/Application Support/{r}")).collect::<Vec<_>>().join(", ")), "folders where all but the newest version are listed");
         put("archive Claude Code sessions older than", json!(crate::archive::DEFAULT_DAYS), "the age Settings › AI tools offers to archive");
+        put("undo list keeps cleans for", json!(crate::undo::KEEP_DAYS), "how long a clean's Trashed items can be put back from the list");
         put("protected folder", json!(["/System/", "/Library/", "/Users/"].iter().filter(|p| clean::protected(&Path::new(p).join("x"))).copied().collect::<Vec<_>>().join(", ")), "asked which system folders refuse removal");
     }
     let samples = [(".DS_Store", false), (".VolumeIcon.icns", false), ("._x", false), (".fseventsd", true), (".Spotlight-V100", true), (".TemporaryItems", true), ("photo.jpg", false), ("Documents", true)];

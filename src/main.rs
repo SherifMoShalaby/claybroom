@@ -5,6 +5,7 @@
 
 mod apps;
 mod archive;
+mod undo;
 mod browser_pro;
 mod schedule;
 mod clean;
@@ -130,6 +131,19 @@ fn main() -> eframe::Result {
             }
         };
         println!("{}", lines.join("\n"));
+        return Ok(());
+    }
+    // `--undo [id]`: list recent cleans that moved things to the Trash, or put one back (src/undo.rs).
+    if let Some(i) = args.iter().position(|a| a == "--undo") {
+        let line = match args.get(i + 1).and_then(|id| id.parse().ok()) {
+            Some(id) => undo::undo(id).map(|u| u.text()).unwrap_or_else(|e| format!("Couldn't put it back: {e}.")),
+            None => undo::list()
+                .iter()
+                .map(|e| format!("{}  {}  {}, {} item(s) in the Trash", e.id, chrono::DateTime::from_timestamp(e.time as i64, 0).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default(), e.what, e.items.len()))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        };
+        println!("{line}");
         return Ok(());
     }
     // `--scheduled-clean`: what the hourly background job runs (Settings › Browser Cleaning, Trash).
@@ -537,6 +551,7 @@ impl Sweep {
                 title: "All clean!".into(),
                 lines: vec!["You freed up 12.40 GB.".into()],
                 admin: vec![(PathBuf::from("/Library/Caches/com.example.updater"), 734_003_200), (PathBuf::from("/private/var/log/example.log"), 12_582_912)],
+                undo: None,
             }),
             clutter_sel: pick,
             sort: SortBy::Size,
@@ -679,21 +694,34 @@ impl Sweep {
                 lines
             };
             let page = self.page;
+            // What went to the Trash can be put back from the Done screen (src/undo.rs).
+            let (what, trashed): (&str, Vec<undo::Trashed>) = match &done {
+                Done::Quick(r) => ("Quick Clean", r.trashed.clone()),
+                Done::Clutter(r) => ("Clean clutter", r.trashed.clone()),
+                Done::Browsers(r) => ("Clean browsers", r.trashed.clone()),
+                Done::Duplicates(r) => ("Find duplicates", r.trashed.clone()),
+                Done::Photos(r) => ("Analyze photos", r.trashed.clone()),
+                Done::Admin(r) => ("Clean as administrator", r.trashed.clone()),
+                Done::Super { junk, dups, photos, .. } => ("Super Clean", [&junk.trashed, &dups.trashed, &photos.trashed].into_iter().flatten().cloned().collect()),
+                Done::Apps(..) => ("", vec![]),
+            };
+            let n = trashed.len();
+            let undo_id = undo::record(what, trashed).map(|id| (id, n));
             match &done {
                 Done::Quick(r) | Done::Clutter(r) | Done::Browsers(r) | Done::Duplicates(r) | Done::Photos(r) => {
-                    self.done = Some(DoneScreen { page, title: "All clean!".into(), lines: finished(r), admin: r.needs_admin.clone() });
+                    self.done = Some(DoneScreen { page, title: "All clean!".into(), lines: finished(r), admin: r.needs_admin.clone(), undo: undo_id });
                 }
                 Done::Admin(r) => {
-                    self.done = Some(DoneScreen { page, title: "All clean!".into(), lines: finished(r), admin: vec![] });
+                    self.done = Some(DoneScreen { page, title: "All clean!".into(), lines: finished(r), admin: vec![], undo: undo_id });
                 }
                 Done::Apps(ok, errs) => {
                     let mut lines = vec![format!("{ok} app(s) uninstalled.")];
                     lines.extend(errs.iter().take(3).cloned());
-                    self.done = Some(DoneScreen { page, title: "Uninstall finished".into(), lines, admin: vec![] });
+                    self.done = Some(DoneScreen { page, title: "Uninstall finished".into(), lines, admin: vec![], undo: None });
                 }
                 Done::Super { junk, dups, photos, apps, stopped, trashed, errs } => {
                     let (title, lines, admin) = super_clean::done_text(junk, dups, photos, *apps, *stopped, *trashed, errs);
-                    self.done = Some(DoneScreen { page, title, lines, admin });
+                    self.done = Some(DoneScreen { page, title, lines, admin, undo: undo_id });
                 }
             }
             // Any other clean changes what Super Clean found: it scans again next time.

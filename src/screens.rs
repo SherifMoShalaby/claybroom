@@ -18,6 +18,8 @@ pub struct DoneScreen {
     pub lines: Vec<String>,
     /// System items an administrator could still remove (path, bytes).
     pub admin: Vec<(std::path::PathBuf, u64)>,
+    /// The undo journal entry for what this clean moved to the Trash, and how many items.
+    pub undo: Option<(u64, usize)>,
 }
 
 /// One label with differently coloured parts, e.g. "We've found " + orange "17.06 GB".
@@ -182,7 +184,7 @@ impl Sweep {
     /// Shown after cleaning, or when there was nothing to clean.
     pub fn done_screen(&mut self, ui: &mut egui::Ui) {
         let Some(d) = &self.done else { return };
-        let (title, lines, admin) = (d.title.clone(), d.lines.clone(), d.admin.clone());
+        let (title, lines, admin, undo) = (d.title.clone(), d.lines.clone(), d.admin.clone(), d.undo);
         ui.vertical_centered(|ui| {
             ui.add_space(70.0);
             ui.label(b(title, 34.0));
@@ -205,6 +207,21 @@ impl Sweep {
                     self.clean_as_admin(ui.ctx(), admin.clone());
                 }
             }
+            if let Some((id, n)) = undo {
+                ui.add_space(14.0);
+                ui.label(muted(format!("{n} item(s) went to the Trash.")));
+                ui.add_space(6.0);
+                if kit::outline(ui, "PUT THEM BACK") {
+                    let msg = match crate::undo::undo(id) {
+                        Ok(u) => u.text(),
+                        Err(e) => format!("Couldn't put them back: {e}."),
+                    };
+                    if let Some(d) = &mut self.done {
+                        d.undo = None;
+                        d.lines.push(msg);
+                    }
+                }
+            }
             ui.add_space(26.0);
             if ui.link(RichText::new("Open statistics").size(16.0).color(accent())).clicked() {
                 self.page = Page::Stats;
@@ -223,6 +240,7 @@ impl Sweep {
             title: "All clear".into(),
             lines: vec!["Your computer is already spotless.".into(), "Come back in a while.".into()],
             admin: vec![],
+            undo: None,
         });
     }
 

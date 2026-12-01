@@ -83,7 +83,7 @@ type LogEntry = (u64, String, u64, u64);
 
 /// The pending Statistics logs are read and rewritten by the window, the scheduled job and MCP
 /// servers: each read-modify-write holds `log.lock`, waiting up to 3 s for another one to finish.
-fn log_lock(dir: &std::path::Path) -> Option<clean::CleanLock> {
+pub(crate) fn log_lock(dir: &std::path::Path) -> Option<clean::CleanLock> {
     for _ in 0..30 {
         if let Some(l) = clean::CleanLock::take_in(dir, "log.lock") {
             return Some(l);

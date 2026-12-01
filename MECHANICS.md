@@ -52,6 +52,15 @@ Trash = `~/.local/share/Trash/{files,info}`.
   archive is then kept). A fully restored archive goes to the Trash. Claude Code's own `cleanupPeriodDays`
   (30 days by default) is reported, never changed.
 
+## Undo
+
+* Every clean that moves things to the Trash is noted (path, size, date) for **90 days** in Claybroom's
+  folder. The Done screen offers **PUT THEM BACK**; `claybroom --undo` lists the notes, `--undo <id>` uses one.
+* An item is found in the Trash by name (Finder may add a time to a repeated name), size and date on macOS,
+  and by the system Trash's record of its original place on Windows and Linux (estimated). It goes back only
+  if nothing is in its place now. Items deleted for good (regenerable junk) can't be put back.
+* On macOS this needs Full Disk Access: without it the Trash is hidden, and Claybroom says so.
+
 ## Thresholds and defaults
 
 | Setting | Options | Default |

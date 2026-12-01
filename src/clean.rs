@@ -247,6 +247,8 @@ pub struct CleanReport {
     pub notes: Vec<String>,
     /// Items refused for lack of permission (path, bytes still there): offered to an administrator.
     pub needs_admin: Vec<(PathBuf, u64)>,
+    /// What went to the Trash, so the clean can be undone (src/undo.rs).
+    pub trashed: Vec<crate::undo::Trashed>,
 }
 
 // ---------- helpers ----------
@@ -1465,6 +1467,7 @@ pub(crate) fn remove_path(path: &Path, to_trash: bool, r: &mut CleanReport) {
         return;
     }
     let size = size_of(path, &[]);
+    let mtime = fs::symlink_metadata(path).and_then(|m| m.modified()).ok();
     // Err(true): the system refused for lack of permission (an administrator could remove it).
     let denied = |e: std::io::Error| e.kind() == std::io::ErrorKind::PermissionDenied;
     let res = if to_trash {
@@ -1478,6 +1481,9 @@ pub(crate) fn remove_path(path: &Path, to_trash: bool, r: &mut CleanReport) {
         Ok(()) => {
             r.freed += size;
             r.removed += 1;
+            if to_trash {
+                r.trashed.push(crate::undo::Trashed::new(path, size, mtime));
+            }
         }
         Err(refused) => {
             r.failed += 1;
