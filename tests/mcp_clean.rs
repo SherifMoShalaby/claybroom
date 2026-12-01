@@ -14,6 +14,11 @@ use std::io::{BufRead, BufReader, Lines, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+/// A location with / as the separator (Windows answers with \\).
+fn slash(v: &Value) -> String {
+    v.as_str().unwrap_or_default().replace('\\', "/")
+}
+
 struct Home {
     root: PathBuf,
     cache: PathBuf,
@@ -256,14 +261,14 @@ fn an_ai_tool_can_scan_and_read_results() {
     fs::write(home.root.join("Movies/raw/talk.mov"), vec![1u8; 3_000_000]).unwrap();
     let (_, sp) = c.call("scan_start", json!({"scope": "space", "wait_secs": 20}));
     let (_, top) = c.call("space_by_folder", json!({"scan_id": sp["scan_id"]}));
-    assert_eq!(top["folders"][0]["location"], "~/Movies", "{top}");
+    assert_eq!(slash(&top["folders"][0]["location"]), "~/Movies", "{top}");
     assert!(top["folders"][0]["share"].as_str().is_some_and(|s| s.ends_with('%')), "{top}");
     let (_, movies) = c.call("space_by_folder", json!({"scan_id": sp["scan_id"], "folder": "~/Movies"}));
-    assert_eq!(movies["folders"][0]["location"], "~/Movies/raw", "{movies}");
+    assert_eq!(slash(&movies["folders"][0]["location"]), "~/Movies/raw", "{movies}");
     let (err, _) = c.call("space_by_folder", json!({"scan_id": sp["scan_id"], "folder": "/etc"}));
     assert!(err, "outside the home folder is refused");
     let (_, s2) = c.call("scan_summary", json!({"scan_id": sp["scan_id"]}));
-    assert_eq!(s2["space"]["biggest_folders"][0]["location"], "~/Movies", "{s2}");
+    assert_eq!(slash(&s2["space"]["biggest_folders"][0]["location"]), "~/Movies", "{s2}");
     drop(c);
     // Read-only: everything is still there.
     assert!(home.root.join("Downloads/report (1).pdf").exists() && home.download().exists());

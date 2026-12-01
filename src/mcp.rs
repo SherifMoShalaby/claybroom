@@ -502,7 +502,7 @@ impl Server {
             let here: u64 = total - kids.iter().map(|k| k.1.0).sum::<u64>();
             let list: Vec<Value> = page.iter().map(|(k, (b, n))| json!({ "location": self.place(&home.join(k)), "size": clean::fmt_size(*b), "share": format!("{:.0}%", *b as f64 * 100.0 / total.max(1) as f64), "files": n })).collect();
             Ok(json!({
-                "folder": self.place(&home.join(&base)), "size": clean::fmt_size(total), "files": files,
+                "folder": if base.as_os_str().is_empty() { (self.privacy != Privacy::Minimal).then(|| "~".to_string()) } else { self.place(&home.join(&base)) }, "size": clean::fmt_size(total), "files": files,
                 "folders": list, "in_files_right_here": clean::fmt_size(here), "total_folders": kids.len(), "next_offset": next,
             }))
         })
