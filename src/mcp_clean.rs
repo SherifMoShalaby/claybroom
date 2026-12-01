@@ -805,7 +805,9 @@ mod tests {
         let e2 = Entry { stamp: stamp(&dir), ..e };
         fs::rename(root.join("Downloads"), root.join("Elsewhere")).unwrap();
         fs::create_dir_all(root.join("Downloads/Project/sub")).unwrap();
-        fs::write(root.join("Downloads/Project/sub/report.docx"), "v2, longer").unwrap();
+        // A different folder now sits at the same path. (A byte-identical copy made in the same clock tick
+        // can't be told apart, and Linux file dates tick in ~4 ms steps; it would hold the same files anyway.)
+        fs::write(root.join("Downloads/Project/sub/report.docx"), "someone else's file").unwrap();
         assert!(still_ok(&e2).is_err());
         let _ = fs::remove_dir_all(&root);
     }
