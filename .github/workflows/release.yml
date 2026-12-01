@@ -126,6 +126,9 @@ jobs:
           FORK=SherifMoShalaby/winget-pkgs
           BRANCH="claybroom-$V"
           DIR="manifests/c/Claybroom/Claybroom"
+          # ponytail: one PR at a time. While one waits for a moderator, skip; the release after it merges catches up.
+          OPEN=$(gh pr list -R microsoft/winget-pkgs --author SherifMoShalaby --state open --search "Claybroom.Claybroom in:title" --json url --jq '.[0].url')
+          if [ -n "$OPEN" ]; then echo "::notice::winget skipped: $OPEN is still open"; exit 0; fi
           mkdir w && unzip -q -j "art/claybroom-windows/Claybroom-${GITHUB_REF_NAME}-winget.zip" -d w
           if gh api "repos/microsoft/winget-pkgs/contents/$DIR" >/dev/null 2>&1; then
             TITLE="Update: Claybroom.Claybroom to $V"
