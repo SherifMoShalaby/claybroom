@@ -4,9 +4,9 @@
 
 # Claybroom
 
-**Free up space on macOS, Windows and Linux, and let your AI help on your terms.**<br>
-A free, open-source cleaner for junk, browser data, duplicates and blurry photos.<br>
-Ask Claude, Codex or Cursor what's taking space; you decide how much of your files they see.
+**Your AI can clean your disk. Only you can say yes to your files.**<br>
+A free, open-source cleaner for macOS, Windows and Linux: junk, browser data, duplicates and blurry photos.<br>
+Ask Claude, Codex or Cursor to free up space. You choose what they see and what they may touch.
 
 [![Latest release](https://img.shields.io/github/v/release/SherifMoShalaby/claybroom?style=flat-square&color=c8623f&label=release)](https://github.com/SherifMoShalaby/claybroom/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/SherifMoShalaby/claybroom/release.yml?style=flat-square&label=build)](https://github.com/SherifMoShalaby/claybroom/actions/workflows/release.yml)
@@ -18,7 +18,7 @@ Ask Claude, Codex or Cursor what's taking space; you decide how much of your fil
 ![Linux](https://img.shields.io/badge/Linux-x64-2b2b2b?style=flat-square&logo=linux&logoColor=white)
 ![Rust](https://img.shields.io/badge/built%20with-Rust-2b2b2b?style=flat-square&logo=rust&logoColor=white)
 
-[**Install**](#install) · [AI tools](#ask-your-ai) · [Safety](#safe-by-default) · [FAQ](#faq)
+[**Install**](#install) · [Ask your AI](#ask-your-ai) · [How it stays safe](#safe-by-default) · [FAQ](#faq)
 
 <br>
 
@@ -31,11 +31,12 @@ Ask Claude, Codex or Cursor what's taking space; you decide how much of your fil
 
 ## Why Claybroom
 
+- **Your AI asks, you decide.** Your AI can clean junk that apps rebuild by themselves. Anything personal, like downloads, duplicates or photos, needs your yes in the AI tool's own prompt, every time. The AI can't say yes for you.
+- **You choose what your AI sees.** Sizes only, file names, or full paths. File contents and photos are never sent, and one switch turns AI access off.
 - **One scan, two answers.** Super Clean checks junk, browsers, duplicates, photos, unused apps and startup items at once, then splits the results: **safe to clean now**, and **your call** for anything personal.
-- **Your AI can ask, not snoop.** AI tools see sizes only, file names, or full paths: you pick. One switch turns them off.
 - **Browser privacy like CCleaner.** Keep the sites you stay signed in to, and delete only history older than a set age, in Safari, Chrome, Firefox, Edge, Brave, Opera and Vivaldi.
 - **Photo review.** Finds blurry, dark and look-alike shots, including your Photos library on macOS, and always keeps the sharpest.
-- **Free, local, no account.** Every feature, on three systems, with no telemetry.
+- **Free, local, no account.** Every feature on three systems, with no telemetry and no upsell.
 
 <details>
 <summary><b>Everything it does</b></summary>
@@ -67,13 +68,40 @@ All files are on the **[latest release](https://github.com/SherifMoShalaby/clayb
 
 ## Ask your AI
 
-Add Claybroom to Claude Code, Claude Desktop, Codex or Cursor, then ask "what's taking space?" or "which duplicates can go?". **Settings › AI tools › CONNECT** adds Claybroom to every AI tool it finds and checks that it answers. Turn on **Let AI tools clean junk** and the AI can clean too: junk right away, anything personal only after your yes in its own prompt. Details: [docs/ai-tools.md](docs/ai-tools.md).
+Three steps, about a minute:
+
+1. Install Claybroom (below) and open it.
+2. **Settings › AI tools › CONNECT**. Claybroom adds itself to Claude Code, Claude Desktop, Codex, Cursor, VS Code and more, then checks that it answers.
+3. Ask your AI.
+
+```text
+You:    What's taking space on my Mac, and what's safe to clean?
+Claude: 18.3 GB is junk that apps rebuild by themselves: app caches (9.1 GB), Xcode's
+        DerivedData (6.4 GB) and logs. Your Downloads hold 14.6 GB of duplicate copies.
+        Want me to clean the junk, and show you the duplicates?
+You:    Yes, the junk. And move the duplicate installers in Downloads to the Trash.
+Claude: Junk cleaned: 18.3 GB freed. For the duplicates, Claybroom is asking you to confirm.
+        [ Claybroom: Move 6 files (2.1 GB) to the Trash? One copy of each stays.  Yes / No ]
+```
+
+*An example conversation. Your numbers will differ.*
+
+AI tools can only look until you turn on **Let AI tools clean junk** in the same place. Details: [docs/ai-tools.md](docs/ai-tools.md).
 
 ## Safe by default
 
-Nothing is removed without your confirmation (or, for junk only, your switch that lets AI tools clean it). Only junk that apps rebuild is ticked for you. Personal files go to the **Trash**, system folders are never touched, and saved passwords are never ticked. The exact rules are in [`MECHANICS.md`](MECHANICS.md), and the test suite checks the build against them. The only network request is an update check, off by default.
+- **Nothing personal goes without your yes.** Only junk that apps rebuild is ticked for you. Personal files go to the **Trash**, and one copy of every duplicate is always kept.
+- **Your AI can't go around Claybroom.** It never names a file: it picks items from Claybroom's own scan, and Claybroom checks each one again just before cleaning. Saved passwords, apps and anything inside app data are off-limits to AI tools.
+- **The rules are written down and tested.** [`MECHANICS.md`](MECHANICS.md) lists every folder, limit and default, and the test suite fails if the app does something else. AI cleaning had a [security review](docs/security-review.md) before it shipped.
+- **Nothing leaves your computer.** The only network request is an update check, off by default.
 
 ## FAQ
+
+<details>
+<summary><b>Can my AI delete my files?</b></summary>
+<br>
+Not without you. With <b>Let AI tools clean junk</b> on, an AI tool can clean caches and logs that apps rebuild. Downloads, large files, duplicates, photos, browser history and the Trash each need your yes in the AI tool's prompt, every time. Personal files go to the Trash, not away for good. Saved passwords, apps and startup items are never cleaned by an AI tool.
+</details>
 
 <details>
 <summary><b>Why does it want Full Disk Access on macOS?</b></summary>
@@ -88,6 +116,8 @@ No. Several open-source cleaners have MCP servers. Claybroom's take: a full clea
 </details>
 
 ## Contributing
+
+If Claybroom freed up space for you, a ⭐ helps others find it.
 
 Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers building from source and the rules every change keeps. Windows and Linux testers are especially helpful right now.
 
