@@ -45,6 +45,12 @@
       "source": "Claybroom default: all but the newest version"
     },
     {
+      "name": "AI models folders (macOS)",
+      "group": "clutter",
+      "value": "~/.ollama/models (or OLLAMA_MODELS), ~/.cache/huggingface/hub/models--*, ~/.lmstudio/models and ~/.cache/lm-studio/models",
+      "source": "Claybroom default (docs/ai-tools-storage.md)"
+    },
+    {
       "name": "archive Claude Code sessions older than",
       "group": "clutter",
       "value": 60,

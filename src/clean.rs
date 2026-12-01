@@ -210,6 +210,8 @@ pub struct Item {
     pub procs: &'static [&'static str],
     /// A browser database that can be edited instead of deleted.
     pub db: crate::browser_pro::Db,
+    /// Removed together with `path` (an Ollama model's data files that no other model uses).
+    pub also: Vec<PathBuf>,
 }
 
 #[derive(Clone)]
@@ -434,6 +436,62 @@ fn by_version(mut v: Vec<PathBuf>) -> Vec<PathBuf> {
     v
 }
 
+/// Downloaded AI models, one item per model (docs/ai-tools-storage.md). Ollama keeps a manifest
+/// per model and shares data files ("blobs") between models: a model's item is its manifest plus
+/// the blobs no other manifest uses. Hugging Face and LM Studio keep one folder per model.
+fn scan_ai_models(h: &Path, p: &Progress) -> Vec<Item> {
+    let mut items = Vec::new();
+    let meta_time = |p: &Path| fs::symlink_metadata(p).and_then(|m| m.modified()).ok();
+    // Ollama
+    let ollama = env_path("OLLAMA_MODELS").filter(|_| test_home().is_none()).unwrap_or_else(|| h.join(".ollama/models"));
+    let manifests: Vec<PathBuf> = WalkDir::new(ollama.join("manifests")).follow_links(false).into_iter().filter_map(Result::ok).filter(|e| e.file_type().is_file()).map(|e| e.into_path()).collect();
+    let blobs_of = |m: &Path| -> Vec<PathBuf> {
+        let Some(v) = fs::read(m).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { return vec![] };
+        let digests = v["layers"].as_array().into_iter().flatten().chain(std::iter::once(&v["config"])).filter_map(|l| l["digest"].as_str());
+        digests.map(|d| ollama.join("blobs").join(d.replace(':', "-"))).filter(|b| b.is_file()).collect()
+    };
+    let all: Vec<(PathBuf, Vec<PathBuf>)> = manifests.iter().map(|m| (m.clone(), blobs_of(m))).collect();
+    for (m, blobs) in &all {
+        let own: Vec<PathBuf> = blobs.iter().filter(|b| all.iter().filter(|(_, o)| o.contains(b)).count() == 1).cloned().collect();
+        // .../manifests/<registry>/<namespace>/<model>/<tag>
+        let parts: Vec<String> = m.strip_prefix(ollama.join("manifests")).map(|r| r.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        let name = match parts.as_slice() {
+            [_, ns, model, tag] if ns == "library" => format!("{model}:{tag}"),
+            [_, ns, model, tag] => format!("{ns}/{model}:{tag}"),
+            _ => parts.join("/"),
+        };
+        let size = own.iter().chain(std::iter::once(m)).filter_map(|b| fs::metadata(b).ok()).map(|m| used_bytes(&m)).sum();
+        add_found(p, size);
+        items.push(Item { path: m.clone(), label: format!("Ollama · {name}"), size, modified: meta_time(m), app: Some("Ollama"), procs: &["ollama"], also: own, ..Default::default() });
+    }
+    // Hugging Face: ~/.cache/huggingface/hub/models--<org>--<name>
+    for d in children(&h.join(".cache/huggingface/hub")).into_iter().filter(|d| d.file_name().is_some_and(|n| n.to_string_lossy().starts_with("models--"))) {
+        let size = size_of(&d, &[]);
+        if size == 0 {
+            continue;
+        }
+        let name = d.file_name().unwrap().to_string_lossy().trim_start_matches("models--").replacen("--", "/", 1);
+        add_found(p, size);
+        items.push(Item { modified: meta_time(&d), label: format!("Hugging Face · {name}"), path: d, size, app: Some("Hugging Face"), ..Default::default() });
+    }
+    // LM Studio: <models>/<publisher>/<model>
+    for root in [h.join(".lmstudio/models"), h.join(".cache/lm-studio/models")] {
+        for publisher in children(&root).into_iter().filter(|d| d.is_dir()) {
+            for d in children(&publisher).into_iter().filter(|d| d.is_dir()) {
+                let size = size_of(&d, &[]);
+                if size == 0 {
+                    continue;
+                }
+                let name = format!("{}/{}", publisher.file_name().unwrap().to_string_lossy(), d.file_name().unwrap().to_string_lossy());
+                add_found(p, size);
+                items.push(Item { modified: meta_time(&d), label: format!("LM Studio · {name}"), path: d, size, app: Some("LM Studio"), procs: &["lm studio"], ..Default::default() });
+            }
+        }
+    }
+    items.sort_by(|a, b| b.size.cmp(&a.size));
+    items
+}
+
 fn scan_ai_tools(h: &Path, p: &Progress) -> Vec<Item> {
     let app = h.join(app_data_rel());
     let mut items = Vec::new();
@@ -481,7 +539,7 @@ pub fn scan_clutter(s: &Settings, p: &Progress) -> Vec<Category> {
     // A test home is a sandbox: no system folders.
     let system = s.scan_system && test_home().is_none();
     let mut cats = Vec::new();
-    let stages = 6.0 + s.scan_external as u8 as f32 + s.scan_large_files as u8 as f32;
+    let stages = 7.0 + s.scan_external as u8 as f32 + s.scan_large_files as u8 as f32;
     let mut push = |title: &str, tip: &'static str, to_trash: bool, rules: Vec<Rule>, p: &Progress| {
         say(p, format!("Scanning {title}"));
         {
@@ -608,6 +666,18 @@ pub fn scan_clutter(s: &Settings, p: &Progress) -> Vec<Category> {
         true,
     ));
     push("Developer leftovers", "Temporary build files left by developer tools. They are rebuilt when needed.", false, dev, p);
+
+    // AI models: personal (never ticked), to the Trash, removed a whole model at a time.
+    say(p, "Scanning AI models".to_string());
+    let items = scan_ai_models(&h, p);
+    cats.push(Category {
+        title: "AI models".into(),
+        tip: "Language models downloaded by Ollama, LM Studio and Hugging Face tools. They can be downloaded again, but that takes time and data, so nothing here is ticked for you. Removed models go to the Trash, which frees the space once it's emptied.",
+        items,
+        to_trash: true,
+        open: false,
+        browser: false,
+    });
 
     // AI tools: their caches, logs and old versions, never chats, sessions or models.
     say(p, "Scanning AI tools".to_string());
@@ -1520,6 +1590,9 @@ pub(crate) fn remove_one(path: &Path, to_trash: bool) -> Result<(), String> {
 
 /// Remove an item. A `keep_dir` item keeps its folder (and excluded parts) and loses the rest.
 pub fn clean_item(item: &Item, to_trash: bool, r: &mut CleanReport) {
+    for p in &item.also {
+        remove_path(p, to_trash, r);
+    }
     if !item.keep_dir || !fs::symlink_metadata(&item.path).map_or(false, |m| m.is_dir()) {
         return remove_path(&item.path, to_trash, r);
     }
@@ -1806,6 +1879,43 @@ mod tests {
         g[0].files[0].modified = t + std::time::Duration::from_secs(60);
         preselect(&mut g, Preselect::KeepNewest);
         assert!(!g[0].files[0].selected);
+    }
+
+    #[test]
+    fn ai_models_are_whole_models_and_never_ticked() {
+        let h = std::env::temp_dir().join(format!("claybroom-models-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&h);
+        let put = |p: PathBuf, n: usize| {
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, vec![1u8; n]).unwrap();
+        };
+        let o = h.join(".ollama/models");
+        // Two Ollama models sharing one data file (the license).
+        put(o.join("blobs/sha256-aaa"), 3000);
+        put(o.join("blobs/sha256-bbb"), 2000);
+        put(o.join("blobs/sha256-lic"), 10);
+        let manifest = |layers: &[&str]| serde_json::json!({ "config": {"digest": "sha256:lic"}, "layers": layers.iter().map(|d| serde_json::json!({"digest": d})).collect::<Vec<_>>() }).to_string();
+        fs::create_dir_all(o.join("manifests/registry.ollama.ai/library/qwen2.5")).unwrap();
+        fs::write(o.join("manifests/registry.ollama.ai/library/qwen2.5/7b"), manifest(&["sha256:aaa"])).unwrap();
+        fs::create_dir_all(o.join("manifests/registry.ollama.ai/ana/tiny")).unwrap();
+        fs::write(o.join("manifests/registry.ollama.ai/ana/tiny/latest"), manifest(&["sha256:bbb"])).unwrap();
+        put(h.join(".cache/huggingface/hub/models--mlx-community--Qwen-4bit/blobs/x"), 500);
+        put(h.join(".lmstudio/models/lmstudio-community/gemma-3/model.gguf"), 700);
+        // Not models: Ollama's key and logs.
+        put(h.join(".ollama/id_ed25519"), 5);
+        let items = scan_ai_models(&h, &Progress::default());
+        let mut labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        labels.sort();
+        assert_eq!(labels, ["Hugging Face · mlx-community/Qwen-4bit", "LM Studio · lmstudio-community/gemma-3", "Ollama · ana/tiny:latest", "Ollama · qwen2.5:7b"]);
+        assert!(items.iter().all(|i| !i.selected));
+        let q = items.iter().find(|i| i.label.ends_with("qwen2.5:7b")).unwrap();
+        // Its own data file goes with it; the shared one stays for the other model.
+        assert_eq!(q.also, vec![o.join("blobs/sha256-aaa")]);
+        let mut r = CleanReport::default();
+        clean_item(q, false, &mut r);
+        assert!(!o.join("blobs/sha256-aaa").exists() && o.join("blobs/sha256-lic").exists() && o.join("blobs/sha256-bbb").exists());
+        assert!(!o.join("manifests/registry.ollama.ai/library/qwen2.5/7b").exists());
+        let _ = fs::remove_dir_all(&h);
     }
 
     #[test]

@@ -30,6 +30,7 @@ that haven't been checked on that operating system yet.
 | Downloads | `~/Downloads` (setting "Include Downloads") and Mail's download folders | |
 | Developer leftovers | `~/Library/Developer/Xcode/{DerivedData,Simulators}`, npm's `_cacache` | |
 | AI tools | Claude's `Cache`, `Code Cache`, `GPUCache`, `GraphiteDawnCache`, `Shared Dictionary`; `~/.claude/cache`; `~/.codex/cache`; Cursor's and VS Code's `Cache`, `CachedData`, `logs` (and VS Code's `CachedExtensionVSIXs`); `~/.lmstudio/server-logs`; `~/.ollama/logs`; old Claude Code versions in Claude's `claude-code` and `claude-code-vm` (all but the newest). Skipped while that tool runs. | Chats, sessions, models, keys and settings (never listed) |
+| AI models | Ollama models (`~/.ollama/models` or `OLLAMA_MODELS`: a model is its manifest plus the data files no other model uses), Hugging Face `~/.cache/huggingface/hub/models--*`, LM Studio `~/.lmstudio/models/<publisher>/<model>` (older: `~/.cache/lm-studio/models`). **Never ticked; to the Trash.** Skipped while Ollama or LM Studio runs. | Ollama's key (`id_ed25519`), settings, shared data files |
 | Junk on external drives | each `/Volumes/*`: `.DS_Store`, `._*` files, `.fseventsd`, `.Spotlight-V100`, `.TemporaryItems`, `.VolumeIcon.icns` | Mac OS Extended (HFS) drives |
 | Large files | the home folder (or the whole computer, setting) | Applications |
 

@@ -60,7 +60,7 @@ fn cat_icon(title: &str) -> Icon {
         "Trash" => Icon::Trash,
         "Downloads" => Icon::Folder,
         "Developer leftovers" => Icon::Gear,
-        "AI tools" => Icon::Sparkle,
+        "AI tools" | "AI models" => Icon::Sparkle,
         "Junk on external drives" => Icon::Duplicates,
         "Cookies" => Icon::Shield,
         "Web cache" | "Caches" => Icon::Globe,
