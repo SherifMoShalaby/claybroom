@@ -214,6 +214,10 @@ fn an_ai_tool_can_scan_and_read_results() {
         assert_eq!(t["annotations"]["readOnlyHint"], true, "{} must be read-only", t["name"]);
     }
 
+    let (_, st) = c.call("claybroom_status", json!({}));
+    if !cfg!(feature = "mcp-clean") {
+        assert!(st["cleaning"].as_str().is_some_and(|t| t.contains("read-only") && t.contains("Claybroom window")), "{st}");
+    }
     let (err, scan) = c.call("scan_start", json!({"scope": "duplicates", "wait_secs": 20}));
     assert!(!err && scan["state"] == "done", "{scan}");
     let (_, dups) = c.call("list_duplicates", json!({"scan_id": scan["scan_id"]}));

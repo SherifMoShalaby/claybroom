@@ -250,6 +250,14 @@ impl Server {
             "privacy": format!("{:?}", self.privacy).to_lowercase(),
             "via_claybroom_app": self.via_broker,
             "can_clean": cfg!(feature = "mcp-clean") && schedule::read_settings().mcp_clean,
+            // Say why not, so an AI doesn't tell the person to look for a switch that isn't there.
+            "cleaning": if !cfg!(feature = "mcp-clean") {
+                "This version of Claybroom is read-only for AI tools: the person cleans in the Claybroom window."
+            } else if schedule::read_settings().mcp_clean {
+                "On: plan_clean and commit_clean can clean junk; personal files need the person's yes each time."
+            } else {
+                "Off: the person can turn it on in Claybroom › Settings › AI tools, or clean in the Claybroom window."
+            },
             "scans": scans,
         }))
     }
