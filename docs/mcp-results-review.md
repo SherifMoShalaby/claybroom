@@ -4,6 +4,21 @@ Measured 2026-12-01 on v0.1.10, `--privacy names`:
 - **Sizes:** a full scan of a real Mac home (207 s). Nothing was sent to a model; tokens ≈ characters / 4.
 - **Behaviour:** Claude Code (headless, only Claybroom's tools allowed) answered three everyday questions on a demo home of made-up files.
 
+## Result (v0.1.12)
+
+Built in CLAY-50 and CLAY-53 to 58, then measured the same way:
+
+| | Before | After |
+|---|---|---|
+| `list_photos similar`, one page | 30,188 tokens (20 groups, whole) | **1,901** (10 groups, 5 photos each, `group_id` for the rest) |
+| `list_duplicates`, one page | 6,035 | **1,336** |
+| `list_items`, per category | 70–1,021 | 49–721 (sizes once, ISO dates, no nulls) |
+| `scan_summary` | 649 | 1,704 (about, comes_back, top 3 items, folder sizes), replacing ~7 calls |
+| tools/list, once per session | 1,618 | 2,232 (clearer descriptions, `space_by_folder`) |
+| A question, Claude Code on the demo home | 14–17 calls, ~$0.38, 36–161 s | **8 calls, ~$0.31, ~30 s** |
+
+The re-test also got the duplicate question right ("site-backup.zip in Downloads is a copy of the one in Documents"). The AI used `app_open` ("both apps are open, quit them first") instead of guessing, and answered "where does the space go" from `space_by_folder`. One new problem showed up and was fixed: in a read-only build, the AI read `can_clean: false` as "turn it on and I'll clean". `claybroom_status` now says why it can't.
+
 ## Summary
 
 - **Two lists blow the token budget.** One default page (20 groups) of `list_photos similar` is **~30,000 tokens**, and `list_duplicates` is **~6,000**. Groups are sent whole (up to 111 photos in one group, 72 copies in another). Everything else is 50–1,000 tokens per call.
