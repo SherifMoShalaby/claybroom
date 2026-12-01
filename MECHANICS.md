@@ -29,11 +29,13 @@ that haven't been checked on that operating system yet.
 | Trash | `~/.Trash` (empty folders removed too), and each external drive's `.Trashes` | `MobileBackups`; Mac OS Extended (HFS) drives |
 | Downloads | `~/Downloads` (setting "Include Downloads") and Mail's download folders | |
 | Developer leftovers | `~/Library/Developer/Xcode/{DerivedData,Simulators}`, npm's `_cacache` | |
+| AI tools | Claude's `Cache`, `Code Cache`, `GPUCache`, `GraphiteDawnCache`, `Shared Dictionary`; `~/.claude/cache`; `~/.codex/cache`; Cursor's and VS Code's `Cache`, `CachedData`, `logs` (and VS Code's `CachedExtensionVSIXs`); `~/.lmstudio/server-logs`; `~/.ollama/logs`; old Claude Code versions in Claude's `claude-code` and `claude-code-vm` (all but the newest). Skipped while that tool runs. | Chats, sessions, models, keys and settings (never listed) |
 | Junk on external drives | each `/Volumes/*`: `.DS_Store`, `._*` files, `.fseventsd`, `.Spotlight-V100`, `.TemporaryItems`, `.VolumeIcon.icns` | Mac OS Extended (HFS) drives |
 | Large files | the home folder (or the whole computer, setting) | Applications |
 
 Windows (estimated): app caches = `%TEMP%`, `%LOCALAPPDATA%\Temp`; system cache = `C:\Windows\Temp`;
 logs = `%LOCALAPPDATA%\CrashDumps`, `C:\Windows\Logs`; Trash = `X:\$Recycle.Bin\<own SID>`.
+AI tools (estimated): the same folders under `%APPDATA%` (Windows) or `~/.config` (Linux) instead of `~/Library/Application Support`.
 Linux (estimated): app caches = `~/.cache`; system cache = `/var/cache`; logs = `/var/log`;
 Trash = `~/.local/share/Trash/{files,info}`.
 

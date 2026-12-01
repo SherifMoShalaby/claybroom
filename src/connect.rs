@@ -30,14 +30,7 @@ pub struct Client {
 
 /// The folder apps keep their settings in, below the home folder (so a test home works on every OS).
 fn app_data() -> PathBuf {
-    let home = crate::clean::home();
-    if cfg!(target_os = "macos") {
-        home.join("Library/Application Support")
-    } else if cfg!(windows) {
-        home.join("AppData/Roaming")
-    } else {
-        home.join(".config")
-    }
+    crate::clean::home().join(crate::clean::app_data_rel())
 }
 
 /// Where `claude` is: on PATH, or where its installers put it (apps opened from the Dock get no shell PATH).

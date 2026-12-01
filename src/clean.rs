@@ -387,6 +387,81 @@ pub(crate) fn run_rules(rules: Vec<Rule>, p: &Progress) -> Vec<Item> {
     items
 }
 
+/// Where apps keep their settings, below the home folder: `Library/Application Support` on macOS,
+/// `AppData/Roaming` on Windows, `.config` on Linux.
+pub(crate) fn app_data_rel() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Library/Application Support"
+    } else if cfg!(windows) {
+        "AppData/Roaming"
+    } else {
+        ".config"
+    }
+}
+
+/// AI tools' folders that only hold rebuildable data: (tool, folder, whether it's below the app-data
+/// folder or the home folder, process names that mean the tool is running). Checked on macOS
+/// (docs/ai-tools-storage.md); the same names elsewhere are estimated. Chats, sessions, models,
+/// keys and settings are deliberately absent.
+pub const AI_TOOL_CACHES: &[(&str, &str, bool, &[&str])] = &[
+    ("Claude", "Claude/Cache", true, &["claude"]),
+    ("Claude", "Claude/Code Cache", true, &["claude"]),
+    ("Claude", "Claude/GPUCache", true, &["claude"]),
+    ("Claude", "Claude/GraphiteDawnCache", true, &["claude"]),
+    ("Claude", "Claude/Shared Dictionary", true, &["claude"]),
+    ("Claude Code", ".claude/cache", false, &["claude"]),
+    ("Codex", ".codex/cache", false, &["codex"]),
+    ("Cursor", "Cursor/Cache", true, &["cursor"]),
+    ("Cursor", "Cursor/CachedData", true, &["cursor"]),
+    ("Cursor", "Cursor/logs", true, &["cursor"]),
+    ("VS Code", "Code/Cache", true, &["code", "electron"]),
+    ("VS Code", "Code/CachedData", true, &["code", "electron"]),
+    ("VS Code", "Code/CachedExtensionVSIXs", true, &["code", "electron"]),
+    ("VS Code", "Code/logs", true, &["code", "electron"]),
+    ("LM Studio", ".lmstudio/server-logs", false, &["lm studio"]),
+    ("Ollama", ".ollama/logs", false, &["ollama"]),
+];
+
+/// Copies of Claude Code that Claude Desktop downloads, one folder per version: all but the newest.
+pub const AI_OLD_VERSIONS: &[&str] = &["Claude/claude-code", "Claude/claude-code-vm"];
+
+/// Version folders sorted oldest first ("2.1.9" before "2.1.10").
+fn by_version(mut v: Vec<PathBuf>) -> Vec<PathBuf> {
+    let key = |p: &PathBuf| -> Vec<u64> { p.file_name().map(|n| n.to_string_lossy().split('.').map(|x| x.parse().unwrap_or(0)).collect()).unwrap_or_default() };
+    v.sort_by_key(key);
+    v
+}
+
+fn scan_ai_tools(h: &Path, p: &Progress) -> Vec<Item> {
+    let app = h.join(app_data_rel());
+    let mut items = Vec::new();
+    let mut add = |tool: &'static str, what: String, path: PathBuf, keep_dir: bool, procs: &'static [&'static str]| {
+        if fs::symlink_metadata(&path).map_or(true, |m| !m.is_dir()) || protected(&path) {
+            return;
+        }
+        let size = size_of(&path, &[]);
+        if size == 0 {
+            return;
+        }
+        add_found(p, size);
+        let modified = fs::symlink_metadata(&path).and_then(|m| m.modified()).ok();
+        items.push(Item { path, label: format!("{tool} · {what}"), size, selected: true, keep_dir, modified, app: Some(tool), procs, ..Default::default() });
+    };
+    for &(tool, rel, in_app, procs) in AI_TOOL_CACHES {
+        let what = rel.rsplit('/').next().unwrap_or(rel).to_string();
+        add(tool, what, if in_app { app.join(rel) } else { h.join(rel) }, true, procs);
+    }
+    for rel in AI_OLD_VERSIONS {
+        let versions = by_version(children(&app.join(rel)).into_iter().filter(|c| c.is_dir()).collect());
+        for old in versions.iter().take(versions.len().saturating_sub(1)) {
+            let v = old.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            add("Claude", format!("old Claude Code {v}"), old.clone(), false, &["claude"]);
+        }
+    }
+    items.sort_by(|a, b| b.size.cmp(&a.size));
+    items
+}
+
 #[cfg(target_os = "macos")]
 fn glob_children(dir: PathBuf, sub: &str) -> Vec<PathBuf> {
     children(&dir).into_iter().map(|c| c.join(sub)).collect()
@@ -402,7 +477,7 @@ fn env_path(var: &str) -> Option<PathBuf> {
 pub fn scan_clutter(s: &Settings, p: &Progress) -> Vec<Category> {
     let h = home();
     let mut cats = Vec::new();
-    let stages = 5.0 + s.scan_external as u8 as f32 + s.scan_large_files as u8 as f32;
+    let stages = 6.0 + s.scan_external as u8 as f32 + s.scan_large_files as u8 as f32;
     let mut push = |title: &str, tip: &'static str, to_trash: bool, rules: Vec<Rule>, p: &Progress| {
         say(p, format!("Scanning {title}"));
         {
@@ -529,6 +604,18 @@ pub fn scan_clutter(s: &Settings, p: &Progress) -> Vec<Category> {
         true,
     ));
     push("Developer leftovers", "Temporary build files left by developer tools. They are rebuilt when needed.", false, dev, p);
+
+    // AI tools: their caches, logs and old versions, never chats, sessions or models.
+    say(p, "Scanning AI tools".to_string());
+    let items = scan_ai_tools(&h, p);
+    cats.push(Category {
+        title: "AI tools".into(),
+        tip: "Caches, logs and old versions kept by AI apps (Claude, Codex, Cursor, VS Code, LM Studio, Ollama). They are rebuilt when needed; chats, sessions and models are never listed here.",
+        items,
+        to_trash: false,
+        open: false,
+        browser: false,
+    });
 
     #[cfg(target_os = "macos")]
     if s.scan_external {
@@ -1687,6 +1774,35 @@ mod tests {
         for c in scan_junk(&Settings::default(), &p, false) {
             println!("{:<28} {:>10} {:>5} items, {} selected", c.title, fmt_size(c.size()), c.items.len(), c.selected_count());
         }
+    }
+
+    #[test]
+    fn ai_tools_lists_caches_and_old_versions_only() {
+        let h = std::env::temp_dir().join(format!("claybroom-ai-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&h);
+        let app = h.join(app_data_rel());
+        let put = |p: PathBuf| {
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, b"x").unwrap();
+        };
+        put(app.join("Claude/Cache/data_0"));
+        put(h.join(".ollama/logs/server.log"));
+        for v in ["2.1.9", "2.1.10", "2.1.331"] {
+            put(app.join(format!("Claude/claude-code/{v}/claude")));
+        }
+        // Personal data next to the caches: never listed.
+        put(h.join(".claude/projects/p/s.jsonl"));
+        put(h.join(".ollama/id_ed25519"));
+        put(h.join(".ollama/models/blobs/sha256-1"));
+        put(app.join("Claude/local-agent-mode-sessions/s.json"));
+        let items = scan_ai_tools(&h, &Progress::default());
+        let mut labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        labels.sort();
+        assert_eq!(labels, ["Claude · Cache", "Claude · old Claude Code 2.1.10", "Claude · old Claude Code 2.1.9", "Ollama · logs"]);
+        assert!(items.iter().all(|i| i.selected && !i.procs.is_empty()));
+        // Caches keep their folder; an old version goes whole.
+        assert!(items.iter().all(|i| i.keep_dir != i.label.contains("old Claude Code")));
+        let _ = fs::remove_dir_all(&h);
     }
 
     /// Read-only clutter scan with progress every 10 s: `cargo test -- --ignored scan_clutter_here --nocapture`.

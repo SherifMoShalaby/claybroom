@@ -33,6 +33,18 @@
       "source": "Claybroom default"
     },
     {
+      "name": "AI tools folders (macOS)",
+      "group": "clutter",
+      "value": "~/Library/Application Support/Claude/Cache, ~/Library/Application Support/Claude/Code Cache, ~/Library/Application Support/Claude/GPUCache, ~/Library/Application Support/Claude/GraphiteDawnCache, ~/Library/Application Support/Claude/Shared Dictionary, ~/.claude/cache, ~/.codex/cache, ~/Library/Application Support/Cursor/Cache, ~/Library/Application Support/Cursor/CachedData, ~/Library/Application Support/Cursor/logs, ~/Library/Application Support/Code/Cache, ~/Library/Application Support/Code/CachedData, ~/Library/Application Support/Code/CachedExtensionVSIXs, ~/Library/Application Support/Code/logs, ~/.lmstudio/server-logs, ~/.ollama/logs",
+      "source": "Claybroom default (docs/ai-tools-storage.md)"
+    },
+    {
+      "name": "AI tools old versions (macOS)",
+      "group": "clutter",
+      "value": "~/Library/Application Support/Claude/claude-code, ~/Library/Application Support/Claude/claude-code-vm",
+      "source": "Claybroom default: all but the newest version"
+    },
+    {
       "name": "trash deletes empty folders",
       "group": "clutter",
       "value": true,
