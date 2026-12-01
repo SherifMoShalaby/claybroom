@@ -12,6 +12,8 @@ mod illus;
 mod mechanics;
 #[cfg(feature = "mcp")]
 mod mcp;
+#[cfg(feature = "mcp")]
+mod connect;
 #[cfg(feature = "mcp-clean")]
 mod mcp_clean;
 #[cfg(all(feature = "mcp-clean", target_os = "macos"))]
@@ -86,6 +88,18 @@ fn main() -> eframe::Result {
             return Ok(());
         }
         mcp::serve(privacy);
+        return Ok(());
+    }
+    // `--connect [--list | --remove] [tool…]`: add Claybroom to the AI tools found here (or list or remove).
+    #[cfg(feature = "mcp")]
+    if let Some(i) = args.iter().position(|a| a == "--connect") {
+        let rest: Vec<String> = args[i + 1..].iter().filter(|a| !a.starts_with("--")).cloned().collect();
+        let lines = if args.iter().any(|a| a == "--list") {
+            connect::list()
+        } else {
+            connect::run(!args.iter().any(|a| a == "--remove"), &rest)
+        };
+        println!("{}", lines.join("\n"));
         return Ok(());
     }
     // `--mcp-broker` (macOS): the MCP server started through LaunchServices, see mcp_broker.rs.
@@ -355,6 +369,9 @@ struct Sweep {
     super_stop: HashSet<String>,
     /// Settings › AI tools: which setup snippet was just copied, and when (for "Copied").
     ai_copied: Option<(usize, f64)>,
+    /// Settings › AI tools › Connect: the running job and what it reported, one line per tool.
+    ai_connect_job: Option<Receiver<Vec<String>>>,
+    ai_connect_log: Vec<String>,
     /// One progress per Super Clean step (they run at the same time).
     super_steps: Vec<Progress>,
     /// Held while busy: keeps macOS from throttling a hidden window's work.
@@ -535,6 +552,8 @@ impl Sweep {
             super_picks: Default::default(),
             super_stop: HashSet::new(),
             ai_copied: None,
+            ai_connect_job: None,
+            ai_connect_log: Vec::new(),
             super_steps: vec![],
             awake: None,
             update_job: None,

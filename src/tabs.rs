@@ -1216,7 +1216,36 @@ impl Sweep {
         kit::tick(ui, &mut self.saved.settings.mcp_enabled, "Let AI tools use Claybroom");
         ui.label(muted("When off, AI tools that have Claybroom set up get nothing but a note that it's turned off."));
 
-        section(ui, "Add Claybroom to an AI tool");
+        #[cfg(feature = "mcp")]
+        {
+            section(ui, "Connect automatically");
+            ui.label("Claybroom can add itself to the AI tools it finds here (Claude Code, Claude Desktop, Codex, Cursor, VS Code, Windsurf, Gemini CLI, LM Studio), then check that it answers. Their other settings stay as they were, and each file's first original is kept next to it.");
+            ui.add_space(6.0);
+            if let Some(v) = crate::poll(&mut self.ai_connect_job) {
+                self.ai_connect_log = v;
+            }
+            let busy = self.ai_connect_job.is_some();
+            let mut job: Option<fn() -> Vec<String>> = None;
+            ui.horizontal(|ui| {
+                if kit::primary(ui, if busy { "WORKING..." } else { "CONNECT" }, !busy) {
+                    job = Some(|| crate::connect::run(true, &[]));
+                }
+                if !busy && kit::outline(ui, "CHECK") {
+                    job = Some(crate::connect::list);
+                }
+                if !busy && kit::outline(ui, "DISCONNECT") {
+                    job = Some(|| crate::connect::run(false, &[]));
+                }
+            });
+            if let Some(f) = job {
+                self.ai_connect_job = Some(crate::spawn(ui.ctx(), f));
+            }
+            for line in &self.ai_connect_log {
+                ui.label(muted(line));
+            }
+        }
+
+        section(ui, "Or add it by hand");
         let exe = crate::shell::exe().map(|p| p.display().to_string()).unwrap_or_else(|| "claybroom".into());
         let now = ui.input(|i| i.time);
         for (k, (tool, place, text)) in ai_setup(&exe).into_iter().enumerate() {

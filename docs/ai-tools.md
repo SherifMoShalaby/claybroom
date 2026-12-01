@@ -4,7 +4,30 @@ Claybroom answers questions from AI tools like Claude Code, Claude Desktop, Code
 
 ## Set it up
 
-The easiest way: open **Settings › AI tools** in Claybroom. It has the exact setup for each tool, filled in with where Claybroom is on your computer, ready to copy. The same page has a switch to turn AI tools off.
+The easiest way: open **Settings › AI tools** in Claybroom and press **CONNECT**. Claybroom adds itself to every AI tool it finds on this computer, then starts itself the way an AI tool would to check that it answers:
+
+| Tool | Where |
+|---|---|
+| Claude Code | `claude mcp add --scope user` |
+| Claude Desktop | `claude_desktop_config.json` |
+| Codex | `~/.codex/config.toml` |
+| Cursor | `~/.cursor/mcp.json` |
+| VS Code | the user `mcp.json` |
+| Windsurf | `~/.codeium/windsurf/mcp_config.json` |
+| Gemini CLI | `~/.gemini/settings.json` |
+| LM Studio | `~/.lmstudio/mcp.json` |
+
+Their other settings stay as they were. The first original of each file is kept next to it as `….claybroom-backup`. A file that's a link or isn't plain JSON is left alone, and so is a "claybroom" entry that runs some other program. **CHECK** shows what's connected, and **DISCONNECT** takes Claybroom out again. Restart the AI tools afterwards.
+
+From a terminal (macOS and Linux):
+
+```sh
+claybroom --connect            # every tool found; or name them: claybroom --connect codex cursor
+claybroom --connect --list
+claybroom --connect --remove
+```
+
+The same page also has each tool's setup ready to copy, and a switch to turn AI tools off.
 
 By hand, point the tool at `claybroom --mcp`. For example, Claude Code on macOS:
 
@@ -15,7 +38,7 @@ claude mcp add --transport stdio --scope user claybroom -- /Applications/Claybro
 - **Windows:** use `claybroom.exe` from the release. Its name never changes, so the setting survives updates.
 - **Linux:** use `/usr/bin/claybroom` (the .deb) or the path of your AppImage.
 
-If you move or replace Claybroom, copy the setup again.
+If you move or replace Claybroom, press CONNECT again (or copy the setup again).
 
 ## What the AI sees
 

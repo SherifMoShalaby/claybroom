@@ -67,7 +67,7 @@ All files are on the **[latest release](https://github.com/SherifMoShalaby/clayb
 
 ## Ask your AI
 
-Add Claybroom to Claude Code, Claude Desktop, Codex or Cursor, then ask "what's taking space?" or "which duplicates can go?". **Settings › AI tools** has the setup for each, ready to copy. AI tools can only look for now; you clean in Claybroom. Details: [docs/ai-tools.md](docs/ai-tools.md).
+Add Claybroom to Claude Code, Claude Desktop, Codex or Cursor, then ask "what's taking space?" or "which duplicates can go?". **Settings › AI tools › CONNECT** adds Claybroom to every AI tool it finds and checks that it answers. AI tools can only look for now; you clean in Claybroom. Details: [docs/ai-tools.md](docs/ai-tools.md).
 
 ## Safe by default
 
