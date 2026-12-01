@@ -35,18 +35,64 @@ fn app_data() -> PathBuf {
 
 /// Where `claude` is: on PATH, or where its installers put it (apps opened from the Dock get no shell PATH).
 fn claude_cli() -> Option<PathBuf> {
-    let exe = if cfg!(windows) { "claude.exe" } else { "claude" };
-    let home = crate::clean::home();
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    if crate::clean::test_home().is_some() {
-        dirs.clear(); // tests only see what they put in the test home
-    }
-    dirs.extend([home.join(".claude/local"), home.join(".local/bin"), PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]);
+    // Tests only see what they put in the test home, not the PATH.
+    let path = if crate::clean::test_home().is_some() { None } else { std::env::var_os("PATH") };
+    claude_cli_in(&crate::clean::home(), path)
+}
+
+fn claude_cli_in(home: &Path, path: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    // npm installs a claude.cmd launcher on Windows; the native installer a claude.exe.
+    let names: &[&str] = if cfg!(windows) { &["claude.exe", "claude.cmd"] } else { &["claude"] };
+    let mut dirs: Vec<PathBuf> = path.map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    dirs.extend([home.join(".claude/local"), home.join(".local/bin"), home.join("AppData/Roaming/npm"), PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")]);
     // npm installs under nvm: ~/.nvm/versions/node/<version>/bin, newest last.
     let mut nvm: Vec<PathBuf> = std::fs::read_dir(home.join(".nvm/versions/node")).into_iter().flatten().flatten().map(|e| e.path().join("bin")).collect();
     nvm.sort();
     dirs.extend(nvm.into_iter().rev());
-    dirs.into_iter().map(|d| d.join(exe)).find(|p| p.is_file())
+    dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
+}
+
+/// A batch file (npm's claude.cmd) only runs through cmd.exe.
+fn is_batch(cli: &Path) -> bool {
+    cli.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+}
+
+/// The line `cmd /D /S /C "<line>"` runs: each part quoted, the whole in one more pair of quotes
+/// (with /S, cmd strips exactly that outer pair). Parts cmd would read as its own syntax
+/// (quotes, %, !, ^, &, |, <, >, line breaks) are refused rather than escaped.
+fn cmd_line(cli: &Path, args: &[&str]) -> Result<String, String> {
+    let quote = |s: &str| -> Result<String, String> {
+        if s.is_empty() || s.chars().any(|c| matches!(c, '"' | '%' | '!' | '^' | '&' | '|' | '<' | '>' | '\r' | '\n')) {
+            return Err(format!("{s:?} has characters Windows' cmd can't pass on safely"));
+        }
+        Ok(if s.contains([' ', '\t', '(', ')', ',', ';', '=']) { format!("\"{s}\"") } else { s.to_string() })
+    };
+    let mut parts = vec![quote(&cli.to_string_lossy())?];
+    for a in args {
+        parts.push(quote(a)?);
+    }
+    Ok(format!("\"{}\"", parts.join(" ")))
+}
+
+/// Run the claude program with `args`; npm's claude.cmd goes through `cmd /C`.
+fn claude(cli: &Path, args: &[&str]) -> Result<std::process::Output, String> {
+    let mut c = if is_batch(cli) {
+        let line = cmd_line(cli, args)?;
+        let mut c = Command::new("cmd");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.raw_arg("/D /S /C").raw_arg(line);
+        }
+        #[cfg(not(windows))]
+        c.args(["/D", "/S", "/C", &line]);
+        c
+    } else {
+        let mut c = Command::new(cli);
+        c.args(args);
+        c
+    };
+    c.stdin(Stdio::null()).output().map_err(|e| e.to_string())
 }
 
 /// Every AI tool Claybroom knows how to connect, with where its setting lives.
@@ -260,7 +306,7 @@ fn edit_toml(path: &Path, exe: Option<&str>) -> Result<Outcome, String> {
 
 /// The command Claude Code runs for "claybroom", if it has one (user scope).
 fn claude_get(cli: &Path) -> Option<String> {
-    let out = Command::new(cli).args(["mcp", "get", NAME]).stdin(Stdio::null()).output().ok()?;
+    let out = claude(cli, &["mcp", "get", NAME]).ok()?;
     if !out.status.success() {
         return None;
     }
@@ -272,7 +318,7 @@ fn claude_code(cli: &Path, exe: &str, on: bool) -> Result<Outcome, String> {
         return Err("the claude program wasn't found".into());
     }
     let run = |args: &[&str]| -> Result<(), String> {
-        let out = Command::new(cli).args(args).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+        let out = claude(cli, args)?;
         if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().lines().last().unwrap_or("claude mcp failed").to_string()) }
     };
     let current = claude_get(cli);
@@ -443,6 +489,36 @@ mod tests {
         // A new file is created when the tool has none yet.
         let new = d.join("sub/new.json");
         assert_eq!(edit_json(&new, "servers", Some(json!({"type": "stdio", "command": "claybroom"}))).unwrap(), Outcome::Added);
+    }
+
+    #[test]
+    fn claude_cmd_lines_are_quoted_for_cmd() {
+        let cli = Path::new(r"C:\Users\Ana Lee\AppData\Roaming\npm\claude.cmd");
+        assert!(is_batch(cli) && is_batch(Path::new("x.BAT")) && !is_batch(Path::new("claude.exe")) && !is_batch(Path::new("claude")));
+        let exe = r"C:\Program Files\Claybroom\claybroom.exe";
+        assert_eq!(
+            cmd_line(cli, &["mcp", "add", "--scope", "user", "claybroom", "--", exe, "--mcp"]).unwrap(),
+            r#""" C:\Users\Ana Lee\AppData\Roaming\npm\claude.cmd" mcp add --scope user claybroom -- "C:\Program Files\Claybroom\claybroom.exe" --mcp""#.replacen("\" ", "\"", 1)
+        );
+        // Anything cmd would treat as its own syntax is refused, never passed on.
+        for bad in [r"C:\a&b\claybroom.exe", r"C:\100%\claybroom.exe", "C:\\x\"y", "a|b", "a^b", "a!b", ""] {
+            assert!(cmd_line(cli, &["mcp", "add", bad]).is_err(), "{bad}");
+        }
+    }
+
+    /// The real thing on Windows: a fake npm claude.cmd in the test home, found and run through cmd.
+    #[cfg(windows)]
+    #[test]
+    fn finds_and_runs_npm_claude_cmd() {
+        let d = tmp("npm");
+        let npm = d.join("AppData/Roaming/npm");
+        std::fs::create_dir_all(&npm).unwrap();
+        // Answers `mcp get claybroom` like Claude Code, echoing back the arguments it was given.
+        std::fs::write(npm.join("claude.cmd"), "@echo off\r\nif \"%1 %2 %3\"==\"mcp get claybroom\" (\r\n  echo claybroom:\r\n  echo   Command: C:\\Program Files\\Claybroom\\claybroom.exe\r\n  exit /b 0\r\n)\r\nexit /b 1\r\n").unwrap();
+        let cli = npm.join("claude.cmd");
+        assert_eq!(claude_get(&cli).as_deref(), Some(r"C:\Program Files\Claybroom\claybroom.exe"));
+        // The same search --connect uses finds it in %APPDATA%\\npm.
+        assert_eq!(claude_cli_in(&d, None).unwrap(), cli);
     }
 
     #[test]
