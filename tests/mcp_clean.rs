@@ -209,7 +209,7 @@ fn an_ai_tool_can_scan_and_read_results() {
     let tools = c.ask("tools/list", json!({}));
     let tools = tools["tools"].as_array().unwrap();
     // The cleaning tools exist only in an `mcp-clean` build.
-    assert_eq!(tools.len(), if cfg!(feature = "mcp-clean") { 13 } else { 10 });
+    assert_eq!(tools.len(), if cfg!(feature = "mcp-clean") { 14 } else { 11 });
     for t in tools.iter().filter(|t| !["commit_clean", "cancel_plan"].contains(&t["name"].as_str().unwrap())) {
         assert_eq!(t["annotations"]["readOnlyHint"], true, "{} must be read-only", t["name"]);
     }
@@ -246,6 +246,20 @@ fn an_ai_tool_can_scan_and_read_results() {
     let item = &caches["top"][0];
     assert!(item["location"].as_str().unwrap().starts_with('~') && item["size"].is_string() && item.get("bytes").is_none() && item.get("browser").is_none(), "{item}");
     assert!(item["modified"].as_str().is_some_and(|d| d.len() == 10 && d.as_bytes()[4] == b'-'), "ISO date: {item}");
+
+    // Where the space goes: folder sizes, biggest first, and one level further in.
+    fs::create_dir_all(home.root.join("Movies/raw")).unwrap();
+    fs::write(home.root.join("Movies/raw/talk.mov"), vec![1u8; 3_000_000]).unwrap();
+    let (_, sp) = c.call("scan_start", json!({"scope": "space", "wait_secs": 20}));
+    let (_, top) = c.call("space_by_folder", json!({"scan_id": sp["scan_id"]}));
+    assert_eq!(top["folders"][0]["location"], "~/Movies", "{top}");
+    assert!(top["folders"][0]["share"].as_str().is_some_and(|s| s.ends_with('%')), "{top}");
+    let (_, movies) = c.call("space_by_folder", json!({"scan_id": sp["scan_id"], "folder": "~/Movies"}));
+    assert_eq!(movies["folders"][0]["location"], "~/Movies/raw", "{movies}");
+    let (err, _) = c.call("space_by_folder", json!({"scan_id": sp["scan_id"], "folder": "/etc"}));
+    assert!(err, "outside the home folder is refused");
+    let (_, s2) = c.call("scan_summary", json!({"scan_id": sp["scan_id"]}));
+    assert_eq!(s2["space"]["biggest_folders"][0]["location"], "~/Movies", "{s2}");
     drop(c);
     // Read-only: everything is still there.
     assert!(home.root.join("Downloads/report (1).pdf").exists() && home.download().exists());

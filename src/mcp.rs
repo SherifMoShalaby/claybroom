@@ -68,6 +68,8 @@ enum Scope {
     Photos,
     Apps,
     Startup,
+    /// How much each folder in the home folder holds (two levels deep), for space_by_folder.
+    Space,
     All,
 }
 
@@ -78,6 +80,8 @@ pub(crate) struct Found {
     pub(crate) photos: Option<photos::PhotoResults>,
     apps: Option<Vec<apps::App>>,
     startup: Option<Vec<apps::StartItem>>,
+    /// Home-relative folder (one or two levels deep) → (bytes, files).
+    space: Option<HashMap<std::path::PathBuf, (u64, u64)>>,
 }
 
 pub(crate) struct Scan {
@@ -138,6 +142,16 @@ struct ListItems {
 #[derive(Deserialize, JsonSchema)]
 struct Page {
     scan_id: String,
+    offset: Option<usize>,
+    /// 1-50, default 20.
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SpaceQuery {
+    scan_id: String,
+    /// The home folder ("~", default) or one folder in it, e.g. "~/Movies".
+    folder: Option<String>,
     offset: Option<usize>,
     /// 1-50, default 20.
     limit: Option<usize>,
@@ -253,7 +267,7 @@ impl Server {
         out(json!({ "disks": v }))
     }
 
-    #[tool(description = "Start a scan and return its scan_id. Scopes: junk (caches, logs, Trash, downloads, developer leftovers, large files, browser data), duplicates, photos, apps, startup, or all. Scans can take minutes; pass wait_secs to wait, then poll scan_status. Starting a scope that is already running returns the running scan. `folders` (inside the home folder only) narrows the duplicate and large-file search; duplicates are then found only among the files inside those folders. A new scan of a scope replaces the earlier one (the answer says which).", annotations(read_only_hint = true, open_world_hint = false))]
+    #[tool(description = "Start a scan and return its scan_id. Scopes: junk (caches, logs, Trash, downloads, developer leftovers, large files, browser data), duplicates, photos, apps, startup, space (folder sizes for space_by_folder), or all. Scans can take minutes; pass wait_secs to wait, then poll scan_status. Starting a scope that is already running returns the running scan. `folders` (inside the home folder only) narrows the duplicate and large-file search; duplicates are then found only among the files inside those folders. A new scan of a scope replaces the earlier one (the answer says which).", annotations(read_only_hint = true, open_world_hint = false))]
     async fn scan_start(&self, Parameters(a): Parameters<ScanStart>) -> Out {
         let folders = a.folders.as_deref().unwrap_or_default().iter().map(|f| in_home(f)).collect::<Result<Vec<_>, _>>()?;
         let mut replaced: Option<String> = None;
@@ -296,7 +310,7 @@ impl Server {
     fn scan_summary(&self, Parameters(a): Parameters<Id>) -> Out {
         self.with(&a.scan_id, |f| {
             let mut v = json!({});
-            let done: Vec<&str> = [("junk", f.junk.is_some()), ("duplicates", f.dups.is_some()), ("photos", f.photos.is_some()), ("apps", f.apps.is_some()), ("startup", f.startup.is_some())]
+            let done: Vec<&str> = [("junk", f.junk.is_some()), ("duplicates", f.dups.is_some()), ("photos", f.photos.is_some()), ("apps", f.apps.is_some()), ("startup", f.startup.is_some()), ("space", f.space.is_some())]
                 .into_iter()
                 .filter(|x| x.1)
                 .map(|x| x.0)
@@ -344,6 +358,13 @@ impl Server {
             }
             if let Some(st) = &f.startup {
                 v["startup"] = json!({ "items": st.len(), "on": st.iter().filter(|i| i.on).count(), "on_and_changeable": st.iter().filter(|i| i.on && !i.system).count() });
+            }
+            if let Some(space) = &f.space {
+                let total = space.get(&std::path::PathBuf::new()).map_or(0, |x| x.0);
+                let mut top: Vec<_> = space.iter().filter(|(k, _)| k.components().count() == 1).collect();
+                top.sort_by(|x, y| y.1.0.cmp(&x.1.0));
+                let home = clean::home();
+                v["space"] = json!({ "home_folder": clean::fmt_size(total), "biggest_folders": top.iter().take(5).map(|(k, (b, _))| json!({ "location": self.place(&home.join(k)), "size": clean::fmt_size(*b) })).collect::<Vec<_>>() });
             }
             if cfg!(target_os = "macos") && clean::needs_full_disk_access() {
                 v["warning"] = json!("This process has no Full Disk Access, so the Trash, Mail downloads and some browser data were not seen.");
@@ -447,6 +468,35 @@ impl Server {
                     json!({ "groups": list, "total": r.similar.len(), "next_offset": next, "scanned": f.photos.is_some() })
                 }
             })
+        })
+    }
+
+    #[tool(description = "Where the space in the home folder goes: the biggest folders inside `folder` (the home folder by default, or one folder in it like \"~/Movies\"), with size and file count, from a scan with scope space (or all). Answers \"what's taking space?\" beyond what can be cleaned. Read-only; nothing is cleaned from here.", annotations(read_only_hint = true, open_world_hint = false))]
+    fn space_by_folder(&self, Parameters(a): Parameters<SpaceQuery>) -> Out {
+        self.with(&a.scan_id, |f| {
+            let Some(space) = &f.space else { return Err("This scan has no folder sizes: start one with scope space (or all).".to_string()) };
+            let home = clean::home();
+            let base = match a.folder.as_deref() {
+                None | Some("~") | Some("~/") => std::path::PathBuf::new(),
+                Some(x) => {
+                    let rel = x.strip_prefix("~/").map(std::path::PathBuf::from).or_else(|| Path::new(x).strip_prefix(&home).ok().map(Path::to_path_buf)).ok_or("folder must be inside the home folder, e.g. \"~/Movies\".")?;
+                    if rel.components().count() != 1 {
+                        return Err("Folder sizes go two levels deep: pass the home folder or one folder in it, e.g. \"~/Movies\".".into());
+                    }
+                    rel
+                }
+            };
+            let (total, files) = *space.get(&base).ok_or("No such folder in the home folder, or it holds no files.")?;
+            let depth = base.components().count() + 1;
+            let mut kids: Vec<(&std::path::PathBuf, &(u64, u64))> = space.iter().filter(|(k, _)| k.components().count() == depth && k.starts_with(&base)).collect();
+            kids.sort_by(|x, y| y.1.0.cmp(&x.1.0));
+            let (page, next) = paged(&kids, a.offset, a.limit);
+            let here: u64 = total - kids.iter().map(|k| k.1.0).sum::<u64>();
+            let list: Vec<Value> = page.iter().map(|(k, (b, n))| json!({ "location": self.place(&home.join(k)), "size": clean::fmt_size(*b), "share": format!("{:.0}%", *b as f64 * 100.0 / total.max(1) as f64), "files": n })).collect();
+            Ok(json!({
+                "folder": self.place(&home.join(&base)), "size": clean::fmt_size(total), "files": files,
+                "folders": list, "in_files_right_here": clean::fmt_size(here), "total_folders": kids.len(), "next_offset": next,
+            }))
         })
     }
 
@@ -646,10 +696,38 @@ fn run(scope: Scope, folders: &[std::path::PathBuf], p: &clean::Progress) -> Fou
         apps::measure_now(&mut list, eframe::egui::Context::default());
         f.apps = Some(list);
     }
+    if all || scope == Scope::Space {
+        f.space = Some(measure_space(&clean::home(), p));
+    }
     if all || scope == Scope::Startup {
         f.startup = Some(apps::scan_startup());
     }
     f
+}
+
+/// One walk of the home folder, adding each file's size to its first- and second-level folder.
+/// Never follows links. Files right in the home folder count under "".
+fn measure_space(home: &Path, p: &clean::Progress) -> HashMap<std::path::PathBuf, (u64, u64)> {
+    clean::say(p, "Measuring folders");
+    let mut m: HashMap<std::path::PathBuf, (u64, u64)> = HashMap::new();
+    for e in walkdir::WalkDir::new(home).follow_links(false).into_iter().filter_map(Result::ok).filter(|e| e.file_type().is_file()) {
+        let Ok(rel) = e.path().strip_prefix(home) else { continue };
+        let Ok(meta) = e.metadata() else { continue };
+        let bytes = clean::used_bytes(&meta);
+        let parts: Vec<_> = rel.parent().map(|d| d.components().take(2).collect()).unwrap_or_default();
+        let mut key = std::path::PathBuf::new();
+        let mut add = |k: &std::path::PathBuf| {
+            let x = m.entry(k.clone()).or_default();
+            x.0 += bytes;
+            x.1 += 1;
+        };
+        add(&key); // the home folder's own total
+        for c in parts {
+            key.push(c);
+            add(&key);
+        }
+    }
+    m
 }
 
 /// A category's id for the tools: "App caches" → "app_caches".

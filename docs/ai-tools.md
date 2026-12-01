@@ -40,6 +40,12 @@ claude mcp add --transport stdio --scope user claybroom -- /Applications/Claybro
 
 If you move or replace Claybroom, press CONNECT again (or copy the setup again).
 
+## What AI tools can ask
+
+- **What can be cleaned:** a scan (`scan_start`), then one `scan_summary` that says what each category is, whether it comes back by itself, and its biggest items. `list_items`, `list_duplicates`, `list_photos`, `list_apps` and `list_startup_items` give details.
+- **Where the space goes:** `space_by_folder` lists the biggest folders in your home folder, and one level further in (scan scope `space`, or `all`).
+- **Status:** `claybroom_status` and `disk_usage`.
+
 ## What the AI sees
 
 By default the AI sees file names and `~/`-relative locations. In Settings › AI tools you can choose:

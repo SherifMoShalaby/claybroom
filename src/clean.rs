@@ -289,7 +289,7 @@ fn is_hidden(p: &Path) -> bool {
 
 /// Bytes a file really takes: its length, or less when it's sparse (a virtual disk that says
 /// 500 GB but uses 20 GB).
-fn used_bytes(m: &fs::Metadata) -> u64 {
+pub(crate) fn used_bytes(m: &fs::Metadata) -> u64 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
