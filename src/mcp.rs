@@ -437,7 +437,7 @@ impl Server {
         let done = s.found.lock().unwrap().is_some();
         out(json!({
             "scan_id": id, "state": if done { "done" } else { "running" }, "progress": if done { 1.0 } else { st.frac },
-            "step": text(&st.text, 120), "found_bytes": st.found, "seconds": s.started.elapsed().as_secs(),
+            "step": text(&self.step(&st.text), 120), "found_bytes": st.found, "seconds": s.started.elapsed().as_secs(),
         }))
     }
 
@@ -454,6 +454,27 @@ impl Server {
 
     pub(crate) fn name(&self, p: &Path) -> Option<String> {
         (self.privacy != Privacy::Minimal).then(|| text(&p.file_name().unwrap_or(p.as_os_str()).to_string_lossy(), 120))
+    }
+
+    /// A progress line ("Scanning /Users/ana/Desktop/…") under the privacy mode: no path at all
+    /// in Minimal, the home folder as `~` in Names, as is in Full.
+    fn step(&self, line: &str) -> String {
+        match self.privacy {
+            Privacy::Full => line.to_string(),
+            Privacy::Names => {
+                let home = clean::home().to_string_lossy().into_owned();
+                if home.len() > 1 { line.replace(&home, "~") } else { line.to_string() }
+            }
+            Privacy::Minimal => {
+                // Keep the words before the first path: a word starting with /, ~, \\ or a drive (C:\\).
+                let b = line.as_bytes();
+                let path_at = |i: usize| {
+                    (i == 0 || b[i - 1] == b' ') && (matches!(b[i], b'/' | b'~' | b'\\') || (b[i].is_ascii_alphabetic() && b.get(i + 1) == Some(&b':') && b.get(i + 2) == Some(&b'\\')))
+                };
+                let cut = (0..b.len()).find(|&i| path_at(i)).unwrap_or(b.len());
+                line[..cut].trim_end().trim_end_matches(" in").to_string()
+            }
+        }
     }
 
     /// Where a file is: home-relative (`~/…`) in Names mode, absolute in Full, nothing in Minimal.
@@ -583,6 +604,18 @@ mod tests {
         assert_eq!(paged(&v, None, None), (&v[0..20], Some(20)));
         assert_eq!(paged(&v, Some(20), Some(99)), (&v[20..30], None));
         assert_eq!(paged(&v, Some(99), None).0.len(), 0);
+    }
+
+    #[test]
+    fn progress_lines_follow_the_privacy_mode() {
+        let line = format!("Scanning {}", clean::home().join("Desktop/Secret project/x").display());
+        assert_eq!(Server::new(Privacy::Minimal).step(&line), "Scanning");
+        assert_eq!(Server::new(Privacy::Minimal).step("Looking for large files in /Users/ana"), "Looking for large files");
+        assert_eq!(Server::new(Privacy::Minimal).step(r"Analyzing C:\Users\ana\Pictures\a.jpg"), "Analyzing");
+        assert_eq!(Server::new(Privacy::Minimal).step("Matching files… 3/10"), "Matching files… 3/10");
+        let names = Server::new(Privacy::Names).step(&line);
+        assert!(names.starts_with("Scanning ~") && names.contains("Secret project") && !names.contains(&*clean::home().to_string_lossy()));
+        assert_eq!(Server::new(Privacy::Full).step(&line), line);
     }
 
     #[test]
