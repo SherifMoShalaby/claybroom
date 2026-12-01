@@ -695,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "claybroom"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "blake3",
  "chrono",
