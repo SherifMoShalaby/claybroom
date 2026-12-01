@@ -36,7 +36,8 @@ Other CLI modes in `src/main.rs`: `--scheduled-clean` (what the hourly backgroun
 `--write-icon <png> <size>` (the icon is drawn in code by `kit::app_icon`; used by the DMG script).
 
 Releases: `.github/workflows/release.yml` runs `cargo test` and builds on macOS/Windows/Ubuntu when a `v*` tag
-is pushed. Linux builds need GTK 3 / appindicator dev packages (list in the workflow).
+is pushed. To cut one, follow the `release` skill (`.claude/skills/release/SKILL.md`), which drives
+`sh packaging/cut-release.sh prepare|publish|notes <version>` and writes the notes. Linux builds need GTK 3 / appindicator dev packages (list in the workflow).
 Its `publish` job then commits the new cask to SherifMoShalaby/homebrew-claybroom and opens a microsoft/winget-pkgs
 PR from the SherifMoShalaby/winget-pkgs fork, using the `PACKAGES_TOKEN` secret (classic token, `public_repo`); it skips both without it.
 
