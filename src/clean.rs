@@ -788,6 +788,14 @@ const SYSTEM_DIRS: [&str; 30] = [
     "Windows", "Program Files", "Program Files (x86)", "ProgramData", "$Recycle.Bin",
 ];
 
+/// Inside app data or the Photos library: `~/Library`, `~/AppData` or any `.photoslibrary`, at any
+/// depth. Files there belong to apps (Mail, Messages, iPhone backups, Photos originals), never to the
+/// large-file or duplicate lists, and never to an AI tool's personal-file plan.
+pub(crate) fn app_data(p: &Path) -> bool {
+    let h = home();
+    p.starts_with(h.join("Library")) || p.starts_with(h.join("AppData")) || p.components().any(|c| c.as_os_str().to_string_lossy().to_lowercase().ends_with(".photoslibrary"))
+}
+
 pub(crate) fn scan_large_in(root: &Path, home: &Path, min: u64, p: &Progress) -> Vec<Item> {
     let mut skip: Vec<PathBuf> = ["Applications", "Library", "AppData", ".Trash", ".local/share/Trash"]
         .iter()
@@ -808,7 +816,7 @@ pub(crate) fn scan_large_in(root: &Path, home: &Path, min: u64, p: &Progress) ->
             break;
         }
         set_frac(p, base + (1.0 - base) * k as f32 / n);
-        if skip.contains(&top) {
+        if skip.contains(&top) || app_data(&top) {
             continue;
         }
         // Stay on this disk: other drives and network shares aren't "this computer".
@@ -819,7 +827,7 @@ pub(crate) fn scan_large_in(root: &Path, home: &Path, min: u64, p: &Progress) ->
                 if cancelled(p) {
                     break;
                 }
-                if skip_names.iter().any(|x| e.file_name() == *x) || skip.iter().any(|s| s == e.path()) {
+                if skip_names.iter().any(|x| e.file_name() == *x) || skip.iter().any(|s| s == e.path()) || app_data(e.path()) {
                     it.skip_current_dir();
                 } else if e.depth() <= 2 {
                     say(p, format!("Looking for large files in {}", e.path().display()));
@@ -1411,7 +1419,7 @@ pub fn scan_duplicates(folders: &[PathBuf], s: &Settings, p: &Progress) -> Vec<D
         for e in WalkDir::new(f)
             .into_iter()
             // Package folders hold copies tools made, not the person's files.
-            .filter_entry(|e| !skip.contains(&e.path().to_path_buf()) && e.file_name() != "node_modules" && !(s.dup_ignore_hidden && e.depth() > 0 && is_hidden(e.path())))
+            .filter_entry(|e| !skip.contains(&e.path().to_path_buf()) && !app_data(e.path()) && e.file_name() != "node_modules" && !(s.dup_ignore_hidden && e.depth() > 0 && is_hidden(e.path())))
             .filter_map(Result::ok)
         {
             if e.file_type().is_dir() {
@@ -1863,6 +1871,27 @@ mod tests {
         for c in scan_junk(&Settings::default(), &p, false) {
             println!("{:<28} {:>10} {:>5} items, {} selected", c.title, fmt_size(c.size()), c.items.len(), c.selected_count());
         }
+    }
+
+    #[test]
+    fn large_files_and_duplicates_never_look_in_app_data_or_the_photos_library() {
+        let h = home();
+        for p in ["Library/Mail/V10/a.emlx", "Library/Application Support/MobileSync/Backup/x", "Pictures/Photos Library.photoslibrary/originals/A/1.mov", "AppData/Roaming/x"] {
+            assert!(app_data(&h.join(p)), "{p}");
+        }
+        for p in ["Movies/talk.mov", "Pictures/holiday.jpg", "Documents/Library notes.txt"] {
+            assert!(!app_data(&h.join(p)), "{p}");
+        }
+        // Started inside ~/Library or a Photos library, the scans find nothing there.
+        let root = std::env::temp_dir().join(format!("claybroom-appdata-{}", std::process::id()));
+        let lib = root.join("Pics.photoslibrary/originals");
+        fs::create_dir_all(&lib).unwrap();
+        fs::write(lib.join("a.mov"), vec![1u8; 2000]).unwrap();
+        fs::write(lib.join("b.mov"), vec![1u8; 2000]).unwrap();
+        assert!(scan_large_in(&root, &root, 1000, &Progress::default()).is_empty());
+        let s = Settings { dup_min_idx: 0, ..Default::default() };
+        assert!(scan_duplicates(&[root.clone()], &s, &Progress::default()).is_empty());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

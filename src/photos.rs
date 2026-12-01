@@ -46,6 +46,14 @@ pub struct Photo {
     taken: u64,
 }
 
+impl Photo {
+    /// A photo for other modules' tests.
+    #[cfg(test)]
+    pub(crate) fn test(path: PathBuf, size: u64, selected: bool, library_id: Option<String>) -> Photo {
+        Photo { path, size, sharpness: 0.0, reason: "", selected, thumb: Arc::new(Thumb { w: 0, h: 0, rgba: vec![] }), library_id, hash: 0, aspect: 1.0, taken: 0 }
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct PhotoResults {
     pub similar: Vec<Vec<Photo>>,

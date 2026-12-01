@@ -457,6 +457,13 @@ fn a_2026_client_confirms_by_retrying_with_the_answer() {
     let mut c = Client::start_as(&home, false, "2026", &[]);
     let sid = c.scan();
     let plan = c.plan_download(&sid);
+    // The gap between AI cleans holds across processes: this new one must wait too...
+    let r = commit(&mut c, &plan, json!({}));
+    assert!(r["content"][0]["text"].as_str().unwrap().contains("One clean per"), "{r}");
+    // ...until 30 seconds have passed (made to have passed here).
+    for d in home.configs() {
+        let _ = fs::remove_file(d.join("mcp-last-commit"));
+    }
     let r = commit(&mut c, &plan, json!({}));
     assert!(r["isError"] == true && r["content"][0]["text"].as_str().unwrap().contains("can't show a confirmation prompt"), "{r}");
     assert!(home.download().exists());

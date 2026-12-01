@@ -11,7 +11,7 @@
 //! what Claybroom's access can see. That's why it has its own switch, and why cleaning keeps its
 //! own gates (the cleaning switch, a prompt for personal files).
 use crate::mcp::{Privacy, Server};
-use crate::schedule;
+use crate::{clean, schedule};
 use rmcp::ServiceExt;
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -141,6 +141,9 @@ pub fn serve() {
     if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
         return;
     }
+    // One broker at a time: two launched together would race to unlink and bind the socket and
+    // leave one running but unreachable. The lock is held for the broker's whole life.
+    let Some(_one) = clean::CleanLock::take_in(&dir, "broker.lock") else { return };
     // Never take over a socket a running broker still answers.
     if UnixStream::connect(&sock).is_ok() {
         return;
@@ -186,12 +189,22 @@ pub fn serve() {
     });
 }
 
+/// The hello's limits: a few hundred bytes, sent right after connecting.
+const HELLO_MAX: u64 = 4096;
+const HELLO_SECS: u64 = 5;
+
 async fn session(stream: tokio::net::UnixStream) -> std::io::Result<()> {
-    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
     let (r, mut w) = stream.into_split();
     let mut r = tokio::io::BufReader::new(r);
+    // The hello is one short line, sent at once: a peer that stays silent or sends a huge line
+    // would otherwise hold one of the MAX_CONNECTIONS slots (and keep the broker from idling out).
     let mut line = String::new();
-    r.read_line(&mut line).await?;
+    let mut hello = (&mut r).take(HELLO_MAX);
+    match tokio::time::timeout(Duration::from_secs(HELLO_SECS), hello.read_line(&mut line)).await {
+        Ok(Ok(_)) if line.ends_with('\n') => {}
+        _ => return Ok(()),
+    }
     let v: serde_json::Value = serde_json::from_str(&line).unwrap_or_default();
     if v["claybroom_broker"] != PROTOCOL {
         return Ok(()); // the pipe falls back to serving in-process

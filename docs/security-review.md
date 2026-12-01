@@ -87,7 +87,25 @@ We would like your judgement on these:
 7. **The audit log is append-only by convention.** Any same-user process can edit it.
 8. *(Fixed before review.)* `clean.lock` is now taken by every clean: MCP commits refuse while it's held, the window's cleans wait for it on their own thread, and the scheduled job skips that hour. A lock is taken by hard-linking a file that already holds the owner's process id, so it is never seen without its owner. A lock whose process is gone is taken over (checked with `kill(pid, 0)` on macOS and Linux; on Windows it expires after 10 minutes); two processes taking over the same abandoned lock at the same moment could both win. App uninstalls wait for it too. Startup-item switches and removals try it once and tell the person to try again if it's held, so the window never freezes. The automatic Trash emptying when the window starts is skipped while it's held.
 9. **The modification-time check covers personal items only.** Junk can change between plan and commit by design. Browsing history and cookie databases are checked too, but a browser opening in between is caught only by `without_running`.
-10. *(Fixed before review.)* The broker serves at most 4 connections at once; a fifth is turned away and that AI tool is served in-process (after the pipe's 8-second wait). Each connection's server keeps only the newest scan of each scope. A same-user process can still hold all 4 slots.
+10. *(Fixed before review.)* The broker serves at most 4 connections at once; a fifth is turned away and that AI tool is served in-process (after the pipe's 8-second wait). Each connection's server keeps only the newest scan of each scope. A connection must send its hello (at most 4 KB) within 5 seconds or it's closed, so a silent peer can't hold a slot; a same-user process can still hold all 4 by talking.
+
+### Fixed after a first, AI-run review (2026-12-01)
+
+A first review pass of commit `9dfd4d7` (multi-agent, with a run of the tests and attacks in a throwaway copy) found these; all are fixed and tested:
+
+- **One copy of a duplicate could be removed by picking its twin from another list.** A Downloads or Large Files item (`j` id) that was also a duplicate got no keep list, so one plan with `d0.0` + that item, or two plans, removed every copy (reproduced). Now every picked path that belongs to a duplicate or look-alike group, from whichever list, carries the group's other copies as its keep list; a group with no copy left is refused.
+- **Large Files and Duplicates reached app data and the Photos library.** `in_home` accepted `~/Library/…`, the scans skipped `~/Library` only by exact path and never skipped `*.photoslibrary`. Now `clean::app_data` (any depth under `~/Library`, `~/AppData` or a `.photoslibrary`) is skipped by both scans, refused by `in_home`, and refused for personal items in `select`.
+- **The switch, plan age and gap were read before the old-client prompt's 5-minute wait.** `run` now re-reads the switch and re-checks the plan's age after the answer.
+- **The 30-second gap was per server.** It now lives in `<config>/claybroom/mcp-last-commit`, shared by every `--mcp` process and broker connection, and is checked again under the clean lock.
+- **A busy clean lock used the plan up.** The plan is put back (and the person is asked again).
+- **A folder's own date missed edits deeper inside.** Personal items are now compared by newest date, file count and bytes of everything inside.
+- **The audit log and `moved_to_trash` counted what was handed to cleaning.** They now record what happened: trash, delete, emptied or failed.
+- **Item ids were parsed leniently** (`j0.x.0` meant `j0.0`); now every part must be a number. Group ids (`d3`, `s3`) pick the copies Claybroom suggests in that group.
+- **Two brokers could start at once.** The broker holds `broker.lock` for its whole life.
+- **"AI tools" had no tier** (now junk); **"AI models"** is deliberately never cleaned over MCP (several files per model).
+- **The minimal-privacy prompt named no files and didn't say why.** It still names none (no names travel through the AI tool) and now tells the person so.
+- **The safety rule's wording** now states the one exception (junk, after the person's switch).
+- Guards that no test failed on when removed now have tests: plan expiry, the answer belonging to its plan, the shared gap, size and item limits, the Photos-library refusal, links and protected paths at plan time, deep changes, a moved folder, the minimal prompt.
 
 ## Out of scope
 

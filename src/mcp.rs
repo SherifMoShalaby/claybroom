@@ -670,6 +670,9 @@ fn in_home(f: &str) -> Result<std::path::PathBuf, String> {
         None => std::path::PathBuf::from(f),
     };
     match p.canonicalize() {
+        Ok(c) if c.starts_with(&home) && clean::app_data(&clean::home().join(c.strip_prefix(&home).unwrap_or(&c))) => {
+            Err(format!("{} holds app data or the Photos library: those are never scanned for large files or duplicates.", text(f, 120)))
+        }
         Ok(c) if c.starts_with(&home) => Ok(c),
         Ok(_) => Err(format!("{} is outside the home folder: only folders inside it can be scanned.", text(f, 120))),
         Err(_) => Err(format!("No such folder: {}", text(f, 120))),
