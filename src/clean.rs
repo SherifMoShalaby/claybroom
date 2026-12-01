@@ -478,6 +478,8 @@ fn env_path(var: &str) -> Option<PathBuf> {
 
 pub fn scan_clutter(s: &Settings, p: &Progress) -> Vec<Category> {
     let h = home();
+    // A test home is a sandbox: no system folders.
+    let system = s.scan_system && test_home().is_none();
     let mut cats = Vec::new();
     let stages = 6.0 + s.scan_external as u8 as f32 + s.scan_large_files as u8 as f32;
     let mut push = |title: &str, tip: &'static str, to_trash: bool, rules: Vec<Rule>, p: &Progress| {
@@ -499,7 +501,7 @@ pub fn scan_clutter(s: &Settings, p: &Progress) -> Vec<Category> {
     {
         caches.push(rule(vec![h.join("Library/Caches")], USER_CACHE_EXCLUDES.to_vec(), true, true));
         caches.push(rule(glob_children(h.join("Library/Containers"), "Data/Library/Caches"), vec![], true, true));
-        if s.scan_system {
+        if system {
             caches.push(rule(vec!["/Library/Caches".into()], vec![], true, true));
             let darwin = std::process::Command::new("getconf").arg("DARWIN_USER_CACHE_DIR").output();
             if let Ok(o) = darwin {
@@ -515,14 +517,14 @@ pub fn scan_clutter(s: &Settings, p: &Progress) -> Vec<Category> {
         let mut roots: Vec<PathBuf> = env_path("TEMP").into_iter().collect();
         roots.extend(env_path("LOCALAPPDATA").map(|l| l.join("Temp")));
         caches.push(rule(roots, vec![], true, true));
-        if s.scan_system {
+        if system {
             caches.push(rule(vec![env_path("SystemRoot").unwrap_or("C:\\Windows".into()).join("Temp")], vec![], true, true));
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         caches.push(rule(vec![h.join(".cache")], vec!["fontconfig"], true, true));
-        if s.scan_system {
+        if system {
             caches.push(rule(vec!["/var/cache".into()], vec![], true, true));
         }
     }
@@ -534,19 +536,19 @@ pub fn scan_clutter(s: &Settings, p: &Progress) -> Vec<Category> {
     {
         logs.push(rule(vec![h.join("Library/Logs")], USER_LOG_EXCLUDES.to_vec(), true, true));
         logs.push(rule(glob_children(h.join("Library/Containers"), "Data/Library/Logs"), vec![], true, true));
-        if s.scan_system {
+        if system {
             logs.push(rule(vec!["/Library/Logs".into()], vec![], true, true));
         }
     }
     #[cfg(windows)]
     {
         logs.push(rule(env_path("LOCALAPPDATA").map(|l| l.join("CrashDumps")).into_iter().collect(), vec![], true, true));
-        if s.scan_system {
+        if system {
             logs.push(rule(vec![env_path("SystemRoot").unwrap_or("C:\\Windows".into()).join("Logs")], vec![], true, true));
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
-    if s.scan_system {
+    if system {
         logs.push(rule(vec!["/var/log".into()], vec![], true, true));
     }
     push("Log Files", "Records of activity, errors and crashes. Useful for fixing problems, otherwise just taking space.", false, logs, p);

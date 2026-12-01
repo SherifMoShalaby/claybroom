@@ -62,6 +62,10 @@ impl PhotoResults {
 }
 
 pub fn folders() -> Vec<PathBuf> {
+    // A test home (debug builds) is a sandbox: its own folders, never the real ones.
+    if let Some(h) = crate::clean::test_home() {
+        return ["Pictures", "Desktop", "Documents", "Downloads"].iter().map(|d| h.join(d)).collect();
+    }
     [dirs::picture_dir(), dirs::desktop_dir(), dirs::document_dir(), dirs::download_dir()].into_iter().flatten().collect()
 }
 
@@ -79,7 +83,8 @@ pub fn library_originals() -> Option<PathBuf> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    Some(dirs::picture_dir()?.join("Photos Library.photoslibrary/originals")).filter(|p| p.is_dir())
+    let pictures = crate::clean::test_home().map(|h| h.join("Pictures")).or_else(dirs::picture_dir)?;
+    Some(pictures.join("Photos Library.photoslibrary/originals")).filter(|p| p.is_dir())
 }
 
 /// A file in a Photos library's originals is the media item "<file name without extension>/L0/001".

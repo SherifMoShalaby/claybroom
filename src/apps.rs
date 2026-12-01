@@ -96,7 +96,9 @@ fn measure(_path: &Path, _id: &str, _name: &str) -> Measured {
 fn platform_apps(_p: &Progress) -> Vec<App> {
     let h = home();
     let mut out = Vec::new();
-    for dir in [PathBuf::from("/Applications"), h.join("Applications")] {
+    // A test home (debug builds) is a sandbox: only its own Applications folder.
+    let system_apps = if crate::clean::test_home().is_some() { None } else { Some(PathBuf::from("/Applications")) };
+    for dir in system_apps.into_iter().chain([h.join("Applications")]) {
         let Ok(rd) = fs::read_dir(&dir) else { continue };
         for e in rd.filter_map(Result::ok) {
             let path = e.path();
@@ -356,7 +358,8 @@ pub struct StartItem {
 }
 
 fn store_dir() -> PathBuf {
-    dirs::config_dir().unwrap_or_else(home).join("claybroom").join("disabled")
+    // Claybroom's own folder (the test home's when there is one).
+    crate::schedule::dir().join("disabled")
 }
 
 fn store_file() -> PathBuf {
@@ -448,6 +451,10 @@ fn platform_startup() -> Vec<StartItem> {
         (PathBuf::from("/Library/LaunchAgents"), StartKind::LaunchAgent, true),
         (PathBuf::from("/Library/LaunchDaemons"), StartKind::LaunchDaemon, true),
     ] {
+        // A test home (debug builds) is a sandbox: only its own agents.
+        if system && crate::clean::test_home().is_some() {
+            continue;
+        }
         let Ok(rd) = fs::read_dir(&dir) else { continue };
         for e in rd.filter_map(Result::ok).filter(|e| e.path().extension().map_or(false, |x| x == "plist")) {
             let path = e.path();
@@ -455,7 +462,10 @@ fn platform_startup() -> Vec<StartItem> {
             out.push(StartItem { name, kind, location: path.display().to_string(), on: true, system, reg_value: None });
         }
     }
-    // Login items, through System Events.
+    // Login items, through System Events (not in a test home: they're the real account's).
+    if crate::clean::test_home().is_some() {
+        return out;
+    }
     if let Ok(o) = std::process::Command::new("osascript")
         .args(["-e", "tell application \"System Events\" to get the name of every login item"])
         .output()

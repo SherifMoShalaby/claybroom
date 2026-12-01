@@ -216,8 +216,11 @@ impl Server {
     #[tool(description = "Disks with their total and free space.", annotations(read_only_hint = true, open_world_hint = false))]
     fn disk_usage(&self) -> Out {
         let disks = sysinfo::Disks::new_with_refreshed_list().map_err(|e| e.to_string())?;
+        // A test home (debug builds) only shows the disk it's on.
+        let only = clean::test_home().and_then(|h| h.canonicalize().ok());
         let v: Vec<Value> = disks
             .iter()
+            .filter(|d| only.as_ref().is_none_or(|h| disks.iter().filter(|x| h.starts_with(x.mount_point())).map(|x| x.mount_point().as_os_str().len()).max() == Some(d.mount_point().as_os_str().len()) && h.starts_with(d.mount_point())))
             .map(|d| json!({"mount": self.place(d.mount_point()), "total_bytes": d.total_space(), "free_bytes": d.available_space(), "free": clean::fmt_size(d.available_space()), "removable": d.is_removable()}))
             .collect();
         out(json!({ "disks": v }))
