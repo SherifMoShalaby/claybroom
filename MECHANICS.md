@@ -131,8 +131,9 @@ decoder elsewhere.
   ids it has seen installed. One that's gone is listed on the Apps screen as "removed, files left
   behind", with only the leftovers above. Never ticked; they go to the Trash. A leftover that a
   still-installed app would also match is left alone, and apps without a bundle id aren't tracked.
-  While Claybroom runs in the menu bar it checks **every 2 seconds**, and once an app has been
-  gone for **5 seconds** (an update puts it back sooner) it asks once, in a small card that drops
+  While Claybroom runs in the menu bar it checks **every second**. An app found in the Trash is
+  asked about at once; one gone some other way after **3 seconds** (an update puts it back
+  sooner). It asks once, in a small card that drops
   down from the menu-bar icon (inside the window when the window is open): **SHOW ME** opens
   Apps, **MAYBE LATER** closes it. Not a system notification, so Do Not Disturb doesn't hide it.
   Settings › Alerts: **Tell me when a removed app leaves files behind** is **on**. Apps

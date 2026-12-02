@@ -381,7 +381,9 @@ fn removed_in(file: &Path, installed: &[App], h: &Path, min_gone: u64, now: u64)
             if left.is_empty() {
                 continue; // nothing left behind: forget it
             }
-            if now.saturating_sub(g.gone_since) >= min_gone {
+            // In the Trash it was dragged there, not updated: no need to wait.
+            let trashed = h.join(".Trash").join(format!("{}.app", g.name)).exists();
+            if trashed || now.saturating_sub(g.gone_since) >= min_gone {
                 out.push(App { name: g.name.clone(), path: None, size: Some(0), last_used: None, leftovers: left, uninstall_cmd: None, selected: false, id: g.id.clone(), measured: true });
             }
             seen.push(g);
@@ -446,9 +448,9 @@ pub fn watch_removed_apps(ctx: &eframe::egui::Context) {
 }
 
 /// How long an app must be gone before its leftovers are offered in a notification.
-pub const LEFTOVER_WAIT_SECS: u64 = 5;
+pub const LEFTOVER_WAIT_SECS: u64 = 3;
 /// How often the menu-bar watcher looks.
-pub const LEFTOVER_POLL_SECS: u64 = 2;
+pub const LEFTOVER_POLL_SECS: u64 = 1;
 
 // ---------- startup items ----------
 
@@ -781,9 +783,13 @@ mod tests {
         // Its own files, never the helper's folder (com.x.gone.helper also starts with its id).
         assert_eq!(paths, ["Application Support/Gone", "Caches/com.x.gone", "Preferences/com.x.gone.plist"]);
         assert!(found[0].path.is_none() && found[0].can_uninstall());
-        // A notification waits until it has been gone a minute (an update replaces it in seconds).
+        // The question waits until it has been gone a while (an update replaces it sooner).
         assert!(removed_in(&file, &now, &h, 60, t + 30).is_empty());
         assert_eq!(removed_in(&file, &now, &h, 60, t + 61).len(), 1);
+        // Unless it's in the Trash: dragged there, so it's asked about at once.
+        fs::create_dir_all(h.join(".Trash/Gone.app")).unwrap();
+        assert_eq!(removed_in(&file, &now, &h, 60, t + 30).len(), 1);
+        fs::remove_dir_all(h.join(".Trash")).unwrap();
         // It came back (reinstalled or updated): nothing to offer.
         assert!(removed_in(&file, &all, &h, 0, t + 70).is_empty());
         // Removed again and its leftovers cleaned: it's forgotten.

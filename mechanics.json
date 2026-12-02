@@ -436,7 +436,7 @@
     {
       "name": "removed app gone before the alert (macOS)",
       "group": "uninstaller",
-      "value": 5,
+      "value": 3,
       "unit": "seconds",
       "source": "Claybroom default: updates replace an app within seconds"
     }
