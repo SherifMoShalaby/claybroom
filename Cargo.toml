@@ -41,8 +41,11 @@ winreg = "0.56.0"
 winit = "0.30"
 plist = "1.10.4"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSProcessInfo", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSError", "NSProcessInfo", "NSString"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSRunningApplication", "NSWorkspace"] }
+# Notifications posted as Claybroom itself (osascript ones are shown as Script Editor, or dropped).
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNUserNotificationCenter", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger"] }
+block2 = "0.6"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2" # getuid, and whether a clean.lock owner still runs; already in the tree

@@ -202,10 +202,35 @@ fn write_workflow(dir: &std::path::Path, run: &str) -> Result<(), String> {
     std::fs::write(dir.join("Contents/document.wflow"), WFLOW.replace("SCRIPT", &xml(run))).map_err(|e| e.to_string())
 }
 
+/// Posts the notification as Claybroom (asks for permission the first time). Only inside the
+/// .app: without a bundle id, UNUserNotificationCenter throws, so the caller falls back to osascript.
+#[cfg(target_os = "macos")]
+fn notify_native(body: &str) -> bool {
+    use objc2_foundation::{NSBundle, NSError, NSString};
+    use objc2_user_notifications::{UNAuthorizationOptions, UNMutableNotificationContent, UNNotificationRequest, UNUserNotificationCenter};
+    if NSBundle::mainBundle().bundleIdentifier().is_none() {
+        return false;
+    }
+    let center = UNUserNotificationCenter::currentNotificationCenter();
+    let content = UNMutableNotificationContent::new();
+    content.setTitle(&NSString::from_str("Claybroom"));
+    content.setBody(&NSString::from_str(body));
+    let id = NSString::from_str(&format!("claybroom-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+    let req = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
+    let c = center.clone();
+    let then = block2::RcBlock::new(move |granted: objc2::runtime::Bool, _e: *mut NSError| {
+        if granted.as_bool() {
+            c.addNotificationRequest_withCompletionHandler(&req, None);
+        }
+    });
+    center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound, &then);
+    true
+}
+
 /// A system notification (the alerts, while Claybroom runs in the background).
 pub fn notify(body: &str) {
     #[cfg(target_os = "macos")]
-    {
+    if !notify_native(body) {
         let esc = body.replace('\\', "\\\\").replace('"', "\\\"");
         let _ = Command::new("osascript").arg("-e").arg(format!("display notification \"{esc}\" with title \"Claybroom\"")).spawn();
     }
