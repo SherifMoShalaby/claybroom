@@ -46,12 +46,38 @@ fn divider(ui: &mut egui::Ui) {
 }
 
 impl Sweep {
+    /// Asks about the files a removed app left behind (CLAY-60): Some(true) for SHOW ME,
+    /// Some(false) for MAYBE LATER; either one clears the question.
+    pub fn leftover_card(&mut self, ui: &mut egui::Ui) -> Option<bool> {
+        let (name, size) = self.leftover_ask.clone()?;
+        ui.label(b("Clean up what's left of", 17.0));
+        ui.label(b(format!("{name}?"), 17.0).color(kit::accent()));
+        ui.add_space(4.0);
+        ui.label(RichText::new(format!("It was removed, but left {} of files behind that the Trash didn't take.", fmt_size(size))).size(14.0));
+        ui.add_space(10.0);
+        let mut pick = None;
+        ui.horizontal(|ui| {
+            if kit::outline(ui, "MAYBE LATER") {
+                pick = Some(false);
+            }
+            ui.add_space(8.0);
+            if kit::primary(ui, "SHOW ME", true) {
+                pick = Some(true);
+            }
+        });
+        if pick.is_some() {
+            self.leftover_ask = None;
+        }
+        pick
+    }
+
     pub fn tray_panel(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let now = ui.input(|i| i.time);
         self.refresh_stats(now);
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
         let mut go: Option<(Page, bool)> = None;
+        let mut hide = false;
         let white = kit::bg();
         egui::CentralPanel::default().frame(egui::Frame::new().fill(white)).show(ui, |ui| {
             // Header: computer name, "System monitor", settings.
@@ -86,6 +112,20 @@ impl Sweep {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 egui::Frame::new().inner_margin(Margin { left: 22, right: 22, top: 10, bottom: 10 }).show(ui, |ui| {
                     ui.set_width(ui.available_width());
+                    // An app removed outside Claybroom left files behind (CLAY-60).
+                    if self.leftover_ask.is_some() {
+                        let mut pick = None;
+                        egui::Frame::new().fill(kit::tile_fill()).corner_radius(CornerRadius::same(22)).inner_margin(Margin::symmetric(18, 16)).show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            pick = self.leftover_card(ui);
+                        });
+                        ui.add_space(14.0);
+                        match pick {
+                            Some(true) => go = Some((Page::Uninstaller, true)),
+                            Some(false) => hide = true,
+                            None => {}
+                        }
+                    }
                     // Recommendations carousel: one card, the next one peeking in.
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
@@ -192,6 +232,9 @@ impl Sweep {
                 });
             });
         });
+        if hide {
+            self.hide(&ctx);
+        }
         if let Some((page, start)) = go {
             self.open_main(&ctx, page);
             if start {
@@ -199,6 +242,7 @@ impl Sweep {
                     Page::Clutter => self.start_clutter(&ctx),
                     Page::Browsers => self.start_browsers(&ctx),
                     Page::Monitor => self.monitor_on = true,
+                    Page::Uninstaller => self.start_apps(&ctx),
                     _ => {}
                 }
             }

@@ -18,6 +18,16 @@ pub struct Tray {
     pub rx: Receiver<TrayMsg>,
 }
 
+impl Tray {
+    /// The icon's spot on screen in physical pixels, as in `TrayMsg::Toggle`.
+    pub fn rect(&self) -> Option<[f64; 4]> {
+        #[cfg(not(target_os = "linux"))]
+        return self._icon.rect().map(|r| [r.position.x, r.position.y, r.size.width as f64, r.size.height as f64]);
+        #[cfg(target_os = "linux")]
+        None
+    }
+}
+
 /// The menu-bar picture: the app icon's cream broom as a black silhouette (macOS tints it to fit
 /// the menu bar), or the coloured app icon on Windows and Linux.
 fn icon_image() -> tray_icon::Icon {

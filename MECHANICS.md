@@ -132,8 +132,9 @@ decoder elsewhere.
   behind", with only the leftovers above. Never ticked; they go to the Trash. A leftover that a
   still-installed app would also match is left alone, and apps without a bundle id aren't tracked.
   While Claybroom runs in the menu bar it checks **once a minute**, and once an app has been gone
-  for **60 seconds** (an update replaces it in seconds) a notification says what it left behind,
-  once. Settings › Alerts: **Tell me when a removed app leaves files behind** is **on**. Apps
+  for **60 seconds** (an update replaces it in seconds) it asks once, in a card that drops down
+  from the menu-bar icon (inside the window when the window is open): **SHOW ME** opens Apps,
+  **MAYBE LATER** closes it. Not a system notification, so Do Not Disturb doesn't hide it. Settings › Alerts: **Tell me when a removed app leaves files behind** is **on**. Apps
   removed before Claybroom first saw them aren't found.
 * Startup items: login items, launch agents and launch daemons. Off moves the item to Claybroom's
   own store so On can put it back. System-wide items need an administrator.

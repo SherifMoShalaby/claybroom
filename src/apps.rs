@@ -417,22 +417,25 @@ pub fn untold_removed_apps(min_gone: u64) -> Vec<App> {
     out
 }
 
+/// Removed apps the menu-bar panel hasn't asked about yet (filled by `watch_removed_apps`).
+pub static REMOVED: std::sync::Mutex<Vec<App>> = std::sync::Mutex::new(Vec::new());
+
 /// While Claybroom keeps running (menu bar), look once a minute for apps that were removed
-/// outside it and say once, in a notification, what each left behind.
-pub fn watch_removed_apps() {
+/// outside it and ask once, in a popup under the menu-bar icon, about what each left behind.
+/// A popup, not a notification: Do Not Disturb hides notifications.
+pub fn watch_removed_apps(ctx: &eframe::egui::Context) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     if !cfg!(target_os = "macos") {
         return;
     }
+    let ctx = ctx.clone();
     // ponytail: the watcher and the Apps screen can both rewrite apps-seen.json; the last write wins.
-    ONCE.call_once(|| { std::thread::spawn(|| loop {
+    ONCE.call_once(|| { std::thread::spawn(move || loop {
         if crate::schedule::read_settings().alert_leftovers {
-            for a in untold_removed_apps(LEFTOVER_WAIT_SECS) {
-                crate::shell::notify(&format!(
-                    "{} was removed but left {} behind. Open Claybroom › Apps to clean it up.",
-                    a.name,
-                    crate::clean::fmt_size(a.total())
-                ));
+            let found = untold_removed_apps(LEFTOVER_WAIT_SECS);
+            if !found.is_empty() {
+                REMOVED.lock().unwrap().extend(found);
+                ctx.request_repaint();
             }
         }
         std::thread::sleep(std::time::Duration::from_secs(60));

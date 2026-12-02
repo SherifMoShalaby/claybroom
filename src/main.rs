@@ -434,6 +434,8 @@ struct Sweep {
     sized: bool,
     panel: bool,
     panel_seen_focus: bool,
+    /// A removed app the panel is asking about: its name and what it left behind (CLAY-60).
+    leftover_ask: Option<(String, u64)>,
     visible: bool,
     quitting: bool,
     rec_idx: usize,
@@ -615,6 +617,7 @@ impl Sweep {
             sized: false,
             panel: start == "tray",
             panel_seen_focus: false,
+            leftover_ask: None,
             visible: true,
             quitting: false,
             rec_idx: 0,
@@ -931,7 +934,7 @@ impl Sweep {
         if want && self.tray.is_none() && !self.tray_tried {
             self.tray_tried = true;
             self.tray = tray::start(ctx);
-            apps::watch_removed_apps();
+            apps::watch_removed_apps(ctx);
         } else if !want && self.tray.is_some() {
             self.tray = None;
             self.tray_tried = false;
@@ -954,6 +957,17 @@ impl Sweep {
                 tray::TrayMsg::Quit => {
                     self.quitting = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+        // An app was removed outside Claybroom: ask about its leftovers under the icon.
+        // With the window open, it asks there instead.
+        if self.leftover_ask.is_none() {
+            if let Some(a) = apps::REMOVED.lock().unwrap().pop() {
+                self.leftover_ask = Some((a.name.clone(), a.total()));
+                if !(self.visible && !self.panel) {
+                    let icon = self.tray.as_ref().and_then(|t| t.rect());
+                    self.show_panel(ctx, icon);
                 }
             }
         }
@@ -1128,6 +1142,21 @@ impl eframe::App for Sweep {
 
         if self.panel {
             return self.tray_panel(ui);
+        }
+        if self.leftover_ask.is_some() {
+            let ctx = ui.ctx().clone();
+            let mut pick = None;
+            let r = egui::Modal::new(egui::Id::unique("leftovers")).show(&ctx, |ui| {
+                ui.set_width(400.0);
+                pick = self.leftover_card(ui);
+            });
+            if r.should_close() && pick.is_none() {
+                self.leftover_ask = None;
+            }
+            if pick == Some(true) {
+                self.page = Page::Uninstaller;
+                self.start_apps(&ctx);
+            }
         }
         let screen = ui.max_rect();
         let rail = egui::Panel::left("nav")
