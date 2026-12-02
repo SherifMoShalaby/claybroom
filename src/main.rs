@@ -436,6 +436,8 @@ struct Sweep {
     panel_seen_focus: bool,
     /// A removed app the panel is asking about: its name and what it left behind (CLAY-60).
     leftover_ask: Option<(String, u64)>,
+    /// The panel shows only that question, as a small popup under the icon.
+    ask_only: bool,
     visible: bool,
     quitting: bool,
     rec_idx: usize,
@@ -618,6 +620,7 @@ impl Sweep {
             panel: start == "tray",
             panel_seen_focus: false,
             leftover_ask: None,
+            ask_only: false,
             visible: true,
             quitting: false,
             rec_idx: 0,
@@ -966,8 +969,7 @@ impl Sweep {
             if let Some(a) = apps::REMOVED.lock().unwrap().pop() {
                 self.leftover_ask = Some((a.name.clone(), a.total()));
                 if !(self.visible && !self.panel) {
-                    let icon = self.tray.as_ref().and_then(|t| t.rect());
-                    self.show_panel(ctx, icon);
+                    self.show_ask(ctx);
                 }
             }
         }
@@ -980,7 +982,7 @@ impl Sweep {
         if self.panel && self.visible {
             match ctx.input(|i| i.viewport().focused) {
                 Some(true) => self.panel_seen_focus = true,
-                Some(false) if self.panel_seen_focus => self.hide(ctx),
+                Some(false) if self.panel_seen_focus && !self.ask_only => self.hide(ctx),
                 _ => {}
             }
         }
@@ -997,6 +999,7 @@ impl Sweep {
         let monitor = ctx.input(|i| i.viewport().monitor_size);
         let pos = tray::panel_pos(icon, ctx.pixels_per_point(), size, monitor);
         self.panel = true;
+        self.ask_only = false;
         self.panel_seen_focus = false;
         self.visible = true;
         self.last_refresh = -10.0;
@@ -1009,6 +1012,19 @@ impl Sweep {
             egui::ViewportCommand::Visible(true),
             egui::ViewportCommand::Focus,
         ] {
+            ctx.send_viewport_cmd(c);
+        }
+    }
+
+    /// The removed-app question alone, as a small popup under the menu-bar icon (like a menu,
+    /// but it stays until answered).
+    fn show_ask(&mut self, ctx: &egui::Context) {
+        let icon = self.tray.as_ref().and_then(|t| t.rect());
+        self.show_panel(ctx, icon);
+        self.ask_only = true;
+        let size = egui::Vec2::from(panel::ASK);
+        let pos = tray::panel_pos(icon, ctx.pixels_per_point(), size, ctx.input(|i| i.viewport().monitor_size));
+        for c in [egui::ViewportCommand::MinInnerSize(size), egui::ViewportCommand::InnerSize(size), egui::ViewportCommand::OuterPosition(pos)] {
             ctx.send_viewport_cmd(c);
         }
     }

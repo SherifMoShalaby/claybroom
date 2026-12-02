@@ -388,8 +388,10 @@ fn removed_in(file: &Path, installed: &[App], h: &Path, min_gone: u64, now: u64)
         }
     }
     if let Ok(b) = serde_json::to_vec(&seen) {
-        let _ = fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
-        let _ = fs::write(file, b);
+        if fs::read(file).ok().as_deref() != Some(&b[..]) {
+            let _ = fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
+            let _ = fs::write(file, b);
+        }
     }
     out
 }
@@ -420,7 +422,7 @@ pub fn untold_removed_apps(min_gone: u64) -> Vec<App> {
 /// Removed apps the menu-bar panel hasn't asked about yet (filled by `watch_removed_apps`).
 pub static REMOVED: std::sync::Mutex<Vec<App>> = std::sync::Mutex::new(Vec::new());
 
-/// While Claybroom keeps running (menu bar), look once a minute for apps that were removed
+/// While Claybroom keeps running (menu bar), look every few seconds for apps that were removed
 /// outside it and ask once, in a popup under the menu-bar icon, about what each left behind.
 /// A popup, not a notification: Do Not Disturb hides notifications.
 pub fn watch_removed_apps(ctx: &eframe::egui::Context) {
@@ -438,12 +440,15 @@ pub fn watch_removed_apps(ctx: &eframe::egui::Context) {
                 ctx.request_repaint();
             }
         }
-        std::thread::sleep(std::time::Duration::from_secs(60));
+        // ponytail: polling (~50 Info.plists, a few ms); an FSEvents watch on the app folders if it ever shows up.
+        std::thread::sleep(std::time::Duration::from_secs(LEFTOVER_POLL_SECS));
     }); });
 }
 
 /// How long an app must be gone before its leftovers are offered in a notification.
-pub const LEFTOVER_WAIT_SECS: u64 = 60;
+pub const LEFTOVER_WAIT_SECS: u64 = 5;
+/// How often the menu-bar watcher looks.
+pub const LEFTOVER_POLL_SECS: u64 = 2;
 
 // ---------- startup items ----------
 

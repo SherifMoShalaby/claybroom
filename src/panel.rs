@@ -8,6 +8,8 @@ use eframe::egui::{self, vec2, Color32, CornerRadius, Margin, RichText, Sense, S
 
 /// Panel size in points.
 pub const PANEL: [f32; 2] = [368.0, 900.0];
+/// The removed-app popup's size in points.
+pub const ASK: [f32; 2] = [368.0, 196.0];
 
 const RECS: [(Icon, &str, &str, Page); 4] = [
     (Icon::Broom, "Clean clutter", "Caches, logs and old downloads.", Page::Clutter),
@@ -73,6 +75,22 @@ impl Sweep {
 
     pub fn tray_panel(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if self.ask_only {
+            let mut pick = None;
+            egui::CentralPanel::default().frame(egui::Frame::new().fill(kit::bg()).inner_margin(Margin::symmetric(22, 18))).show(ui, |ui| {
+                pick = self.leftover_card(ui);
+            });
+            match pick {
+                Some(true) => {
+                    self.open_main(&ctx, Page::Uninstaller);
+                    self.start_apps(&ctx);
+                }
+                Some(false) => self.hide(&ctx),
+                None if self.leftover_ask.is_none() => self.hide(&ctx),
+                None => {}
+            }
+            return;
+        }
         let now = ui.input(|i| i.time);
         self.refresh_stats(now);
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
