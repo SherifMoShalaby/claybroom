@@ -236,6 +236,85 @@ fn notify_native(body: &str) -> bool {
     true
 }
 
+/// Show or hide Claybroom's Dock icon (macOS): hidden while it lives only in the menu bar.
+/// Call it on the main thread; elsewhere it does nothing.
+pub fn dock_icon(show: bool) {
+    #[cfg(target_os = "macos")]
+    if let Some(mtm) = objc2::MainThreadMarker::new() {
+        use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy as P};
+        NSApplication::sharedApplication(mtm).setActivationPolicy(if show { P::Regular } else { P::Accessory });
+    }
+    let _ = show;
+}
+
+/// While Claybroom lives in the menu bar, its window's yellow minimize button hides the window
+/// (and the Dock icon) instead of sending it to the Dock. Call it every frame the window shows:
+/// macOS remakes the button when the title bar comes back, so it is pointed at us again then.
+/// eframe stops running while minimized, so this has to happen before, at the button.
+pub fn minimize_to_menu_bar(tray: bool) {
+    #[cfg(target_os = "macos")]
+    to_bar::point(tray);
+    let _ = tray;
+}
+
+/// True once after the minimize button hid the window.
+pub fn hidden_by_minimize() -> bool {
+    #[cfg(target_os = "macos")]
+    return to_bar::HIDDEN.swap(false, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+#[cfg(target_os = "macos")]
+mod to_bar {
+    use objc2::runtime::{AnyObject, NSObject};
+    use objc2::{define_class, msg_send, rc::Retained, sel, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSView, NSWindowButton};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static TRAY: AtomicBool = AtomicBool::new(false);
+    pub static HIDDEN: AtomicBool = AtomicBool::new(false);
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[name = "ClaybroomMinimizeToMenuBar"]
+        struct ToBar;
+
+        impl ToBar {
+            #[unsafe(method(minimize:))]
+            fn minimize(&self, sender: Option<&AnyObject>) {
+                let Some(win) = sender.and_then(|s| s.downcast_ref::<NSView>()).and_then(|b| b.window()) else { return };
+                if TRAY.load(Ordering::Relaxed) {
+                    win.orderOut(None);
+                    NSApplication::sharedApplication(self.mtm()).setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+                    HIDDEN.store(true, Ordering::Relaxed);
+                } else {
+                    win.miniaturize(sender);
+                }
+            }
+        }
+    );
+
+    pub fn point(tray: bool) {
+        TRAY.store(tray, Ordering::Relaxed);
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        for w in NSApplication::sharedApplication(mtm).windows() {
+            let Some(b) = w.standardWindowButton(NSWindowButton::MiniaturizeButton) else { continue };
+            if b.action() == Some(sel!(minimize:)) {
+                continue;
+            }
+            // ponytail: one tiny object per remade button, never freed (a handful per run).
+            let target: Retained<ToBar> = unsafe { msg_send![ToBar::alloc(mtm), init] };
+            unsafe {
+                b.setTarget(Some(&target));
+                b.setAction(Some(sel!(minimize:)));
+            }
+            std::mem::forget(target);
+        }
+    }
+}
+
 /// A system notification (the alerts, while Claybroom runs in the background).
 pub fn notify(body: &str) {
     #[cfg(target_os = "macos")]

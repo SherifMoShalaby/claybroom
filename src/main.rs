@@ -973,6 +973,13 @@ impl Sweep {
                 }
             }
         }
+        // Minimizing sends it to the menu bar too (the yellow button is redirected; see shell).
+        if self.visible && !self.panel {
+            shell::minimize_to_menu_bar(self.tray.is_some());
+        }
+        if shell::hidden_by_minimize() {
+            self.visible = false;
+        }
         // Closing the window keeps Claybroom running in the menu bar.
         if self.tray.is_some() && !self.quitting && ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -991,6 +998,10 @@ impl Sweep {
     fn hide(&mut self, ctx: &egui::Context) {
         self.visible = false;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        // Only in the menu bar now: no Dock icon.
+        if self.tray.is_some() {
+            shell::dock_icon(false);
+        }
     }
 
     /// Turn the window into the small panel under the menu-bar icon.
@@ -1031,6 +1042,7 @@ impl Sweep {
 
     /// Show the full window on a page.
     pub fn open_main(&mut self, ctx: &egui::Context, page: Page) {
+        shell::dock_icon(true);
         let was_panel = self.panel;
         self.panel = false;
         self.visible = true;
