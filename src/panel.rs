@@ -76,6 +76,12 @@ impl Sweep {
     pub fn tray_panel(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if self.ask_only {
+            // The resize sent with the show can lose to the panel's own size; repeat until it holds.
+            let ask = egui::Vec2::from(ASK);
+            if ctx.input(|i| i.viewport().inner_rect).is_some_and(|r| (r.height() - ask.y).abs() > 1.0) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(ask));
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(ask));
+            }
             let mut pick = None;
             egui::CentralPanel::default().frame(egui::Frame::new().fill(kit::bg()).inner_margin(Margin::symmetric(22, 18))).show(ui, |ui| {
                 pick = self.leftover_card(ui);
