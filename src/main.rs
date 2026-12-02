@@ -151,6 +151,12 @@ fn main() -> eframe::Result {
         schedule::run_scheduled();
         return Ok(());
     }
+    // `--notify-test`: send one notification the way the alerts do (macOS: prints why it failed).
+    if args.iter().any(|a| a == "--notify-test") {
+        shell::notify("Test notification. Alerts like this one will show here.");
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        return Ok(());
+    }
     // `--write-icon <file.png> <size>`: save the app icon (used to make the macOS .icns).
     if let Some(i) = args.iter().position(|a| a == "--write-icon") {
         let out = args.get(i + 1).expect("--write-icon <file.png> <size>");

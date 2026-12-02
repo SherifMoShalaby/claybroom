@@ -218,9 +218,18 @@ fn notify_native(body: &str) -> bool {
     let id = NSString::from_str(&format!("claybroom-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
     let req = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
     let c = center.clone();
-    let then = block2::RcBlock::new(move |granted: objc2::runtime::Bool, _e: *mut NSError| {
+    let then = block2::RcBlock::new(move |granted: objc2::runtime::Bool, e: *mut NSError| {
         if granted.as_bool() {
-            c.addNotificationRequest_withCompletionHandler(&req, None);
+            let done = block2::RcBlock::new(|e: *mut NSError| {
+                if let Some(e) = unsafe { e.as_ref() } {
+                    eprintln!("notification not shown: {}", e.localizedDescription());
+                }
+            });
+            c.addNotificationRequest_withCompletionHandler(&req, Some(&done));
+        } else {
+            // stderr only: stdout is the MCP stream in --mcp.
+            let why = unsafe { e.as_ref() }.map_or("turned off for Claybroom in System Settings › Notifications".into(), |e| e.localizedDescription().to_string());
+            eprintln!("notifications not allowed: {why}");
         }
     });
     center.requestAuthorizationWithOptions_completionHandler(UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound, &then);
