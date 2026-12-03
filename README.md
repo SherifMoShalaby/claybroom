@@ -18,7 +18,7 @@ Ask Claude, Codex or Cursor to free up space. You choose what they see and what 
 ![Linux](https://img.shields.io/badge/Linux-x64-2b2b2b?style=flat-square&logo=linux&logoColor=white)
 ![Rust](https://img.shields.io/badge/built%20with-Rust-2b2b2b?style=flat-square&logo=rust&logoColor=white)
 
-[**Install**](#install) · [Ask your AI](#ask-your-ai) · [How it stays safe](#safe-by-default) · [FAQ](#faq)
+[**Install**](#install) · [Website](https://sherifmoshalaby.github.io/claybroom/) · [Ask your AI](#ask-your-ai) · [How it stays safe](#safe-by-default) · [FAQ](#faq)
 
 <br>
 
