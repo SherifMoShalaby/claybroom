@@ -22,6 +22,12 @@ that haven't been checked on that operating system yet.
   holding the app's folder (`Google/Chrome`), or anything inside its container. Elsewhere (estimated)
   process names stand in for bundle ids.
 
+* Temp folders in use are left alone (Windows, where the temp folder holds programs' working files): an entry of
+  `%TEMP%` or `C:\Windows\Temp` is ticked only when nothing inside it, at any depth, changed or was created in the
+  last **7 days**. Newer ones are listed as "In use", stay out of "Suggested", "Select all" and the category's tick
+  box, and can only be ticked one by one in the window; AI tools can't clean them. Ticked entries are checked again
+  just before the clean.
+
 ## Clutter categories
 
 | Category | Folder scanned (macOS) | Not cleaned |
@@ -37,7 +43,8 @@ that haven't been checked on that operating system yet.
 | Junk on external drives | each `/Volumes/*`: `.DS_Store`, `._*` files, `.fseventsd`, `.Spotlight-V100`, `.TemporaryItems`, `.VolumeIcon.icns` | Mac OS Extended (HFS) drives |
 | Large files | the home folder (or the whole computer, setting) | Applications; app data (`~/Library`, `AppData`) and any Photos library (`*.photoslibrary`) at any depth |
 
-Windows (estimated): app caches = `%TEMP%`, `%LOCALAPPDATA%\Temp`; system cache = `C:\Windows\Temp`;
+Windows (estimated): app caches = `%TEMP%`, `%LOCALAPPDATA%\Temp`; system cache = `C:\Windows\Temp` (ticked after
+7 quiet days, see Safety);
 logs = `%LOCALAPPDATA%\CrashDumps`, `C:\Windows\Logs`; Trash = `X:\$Recycle.Bin\<own SID>`.
 AI tools (estimated): the same folders under `%APPDATA%` (Windows) or `~/.config` (Linux) instead of `~/Library/Application Support`.
 Linux (estimated): app caches = `~/.cache`; system cache = `/var/cache`; logs = `/var/log`;

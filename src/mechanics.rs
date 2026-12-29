@@ -17,6 +17,21 @@ fn scratch(tag: &str) -> PathBuf {
     d
 }
 
+/// Give a file or folder an older date (on Windows its creation date too, which counts as a change there).
+pub(crate) fn backdate(p: &Path, ago: Duration) {
+    let t = SystemTime::now() - ago;
+    let times = fs::FileTimes::new().set_modified(t);
+    #[cfg(windows)]
+    let (times, f) = {
+        use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+        // FILE_WRITE_ATTRIBUTES, and FILE_FLAG_BACKUP_SEMANTICS to open a folder.
+        (times.set_created(t), fs::OpenOptions::new().access_mode(0x100).custom_flags(0x0200_0000).open(p))
+    };
+    #[cfg(not(windows))]
+    let f = fs::File::open(p);
+    f.unwrap().set_times(times).unwrap();
+}
+
 /// "250 MB", "1 GB", "16 KB".
 fn size_label(b: u64) -> String {
     match b {
@@ -84,6 +99,19 @@ pub fn measure() -> Value {
     put("scan downloads default", json!(s.scan_downloads), "default settings");
     put("scan system cache and logs default", json!(s.scan_system), "default settings");
     put("scan external drives default", json!(s.scan_external), "default settings");
+    {
+        let d = scratch("temp");
+        let limit = Duration::from_secs(clean::TEMP_QUIET_DAYS * 86_400);
+        let hour = Duration::from_secs(3600);
+        for (name, ago) in [("just inside", limit - hour), ("just outside", limit + hour)] {
+            fs::write(d.join(name), [1u8; 64]).unwrap();
+            backdate(&d.join(name), ago);
+        }
+        let items = clean::run_rules(vec![clean::temp_rule(vec![d.clone()])], &clean::Progress::default());
+        let ticked: Vec<&str> = items.iter().filter(|i| i.selected).map(|i| i.label.as_str()).collect();
+        put("temp folders ticked when unchanged for", json!(if items.len() == 2 && ticked == ["just outside"] { clean::TEMP_QUIET_DAYS } else { 0 }), "temp rule run on files an hour inside and an hour outside the limit; only the older one was ticked");
+        let _ = fs::remove_dir_all(&d);
+    }
     if cfg!(target_os = "macos") {
         put("user cache folder (macOS)", json!("~/Library/Caches"), "the user-cache rule's folder");
         let names: Vec<&str> = clean::USER_CACHE_EXCLUDES.to_vec();
