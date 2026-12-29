@@ -311,8 +311,8 @@ impl Sweep {
                     ui.horizontal(|ui| {
                         ui.set_min_height(62.0);
                         ui.add_space(16.0);
-                        if let Some(v) = tri_checkbox(ui, c.selected_count(), c.items.len()) {
-                            c.items.iter_mut().for_each(|i| i.selected = v);
+                        if let Some(v) = tri_checkbox(ui, c.selected_count(), c.tickable()) {
+                            c.tick_all(v);
                         }
                         ui.add_space(12.0);
                         round_icon(ui, cat_icon(&c.title), 40.0, false);
@@ -341,6 +341,7 @@ impl Sweep {
                                 ui.set_min_height(34.0);
                                 checkbox(ui, &mut it.selected);
                                 ui.label(RichText::new(kit::trunc_mid(&it.label, 60)).size(15.0)).on_hover_text(it.path.display().to_string());
+                                in_use_note(ui, it);
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.add_space(40.0);
                                     ui.label(b(fmt_size(it.size), 15.0));
@@ -460,8 +461,8 @@ impl Sweep {
                         let fg = if active { Color32::WHITE } else if empty { kit::faint() } else { ink() };
                         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(12.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
                         child.add_enabled_ui(!empty, |ui| {
-                            if let Some(v) = tri_checkbox(ui, c.selected_count(), c.items.len()) {
-                                c.items.iter_mut().for_each(|it| it.selected = v);
+                            if let Some(v) = tri_checkbox(ui, c.selected_count(), c.tickable()) {
+                                c.tick_all(v);
                             }
                         });
                         let (ir, _) = child.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
@@ -544,6 +545,7 @@ impl Sweep {
                             ui.set_min_height(40.0);
                             checkbox(ui, &mut it.selected);
                             ui.label(RichText::new(kit::trunc_mid(&it.label, 34)).size(15.0)).on_hover_text(it.path.display().to_string());
+                            in_use_note(ui, it);
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.add_space(10.0);
                                 let d = it.modified.map(kit::date_time).unwrap_or_default();
@@ -640,7 +642,7 @@ impl Sweep {
                         for c in br.cats.iter_mut() {
                             ui.horizontal(|ui| {
                                 ui.set_min_height(34.0);
-                                if let Some(v) = tri_checkbox(ui, c.selected_count(), c.items.len()) {
+                                if let Some(v) = tri_checkbox(ui, c.selected_count(), c.tickable()) {
                                     c.items.iter_mut().for_each(|i| i.selected = v);
                                 }
                                 ui.label(RichText::new(&c.title).size(15.0)).on_hover_text(c.tip);
@@ -953,7 +955,14 @@ impl Sweep {
     }
 }
 
-/// The bottom-left selection preset: 0 recommended, 1 all, 2 none.
+/// Why a temp item isn't ticked.
+fn in_use_note(ui: &mut egui::Ui, it: &clean::Item) {
+    if it.temp == clean::Temp::InUse {
+        ui.label(RichText::new("In use").size(12.5).color(dim())).on_hover_text(format!("Something in it changed in the last {} days, so a program may still need it. Tick it only if you know it's no longer used.", clean::TEMP_QUIET_DAYS));
+    }
+}
+
+/// The bottom-left selection preset: 0 recommended, 1 all (but temp items in use), 2 none.
 fn preset_combo(ui: &mut egui::Ui, id: &str) -> Option<u8> {
     let mut pick = None;
     egui::ComboBox::from_id_salt(id).selected_text("Suggested").width(190.0).show_ui(ui, |ui| {
@@ -973,6 +982,6 @@ pub(crate) fn apply_preset(cats: &mut [Category], how: u8) {
             1 => true,
             _ => false,
         };
-        c.items.iter_mut().for_each(|i| i.selected = on);
+        c.tick_all(on);
     }
 }

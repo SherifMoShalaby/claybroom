@@ -19,6 +19,16 @@ fn slash(v: &Value) -> String {
     v.as_str().unwrap_or_default().replace('\\', "/")
 }
 
+/// Windows keeps app caches in the temp folder, where only what was quiet for a week is cleaned: make it old.
+#[cfg(windows)]
+fn make_old(p: &std::path::Path) {
+    use std::os::windows::fs::{FileTimesExt, OpenOptionsExt};
+    let t = std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 86_400);
+    // FILE_WRITE_ATTRIBUTES, and FILE_FLAG_BACKUP_SEMANTICS to open a folder.
+    let f = fs::OpenOptions::new().access_mode(0x100).custom_flags(0x0200_0000).open(p).unwrap();
+    f.set_times(fs::FileTimes::new().set_modified(t).set_created(t)).unwrap();
+}
+
 struct Home {
     root: PathBuf,
     cache: PathBuf,
@@ -47,6 +57,10 @@ impl Home {
             fs::create_dir_all(d).unwrap();
         }
         fs::write(cache.join("blob"), vec![1u8; 300_000]).unwrap();
+        #[cfg(windows)]
+        for p in [cache.join("blob"), cache.clone()] {
+            make_old(&p);
+        }
         fs::write(trash.join("old.txt"), vec![2u8; 50_000]).unwrap();
         fs::write(root.join("Downloads/report.pdf"), vec![3u8; 80_000]).unwrap();
         fs::write(root.join(".config/user-dirs.dirs"), "XDG_DOWNLOAD_DIR=\"$HOME/Downloads\"\n").unwrap();

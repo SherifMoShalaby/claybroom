@@ -157,17 +157,20 @@ fn section(ui: &mut egui::Ui, ic: Icon, title: &str, sub: &str, has_more: bool) 
 /// One junk category: a tick box for all of it, its name and its size.
 fn category_row(ui: &mut egui::Ui, c: &mut Category, indent: f32) {
     let sel = c.items.iter().filter(|i| i.selected).count();
-    let (all, some) = (sel == c.items.len(), sel > 0);
+    let (all, some) = (sel > 0 && sel == c.tickable(), sel > 0);
     ui.horizontal(|ui| {
         ui.set_min_height(30.0);
         ui.add_space(indent);
-        if kit::check(ui, all, some && !all, true) {
-            c.items.iter_mut().for_each(|i| i.selected = !all);
+        if kit::check(ui, all, some && !all, c.tickable() > 0) {
+            c.tick_all(!all);
         }
         ui.label(RichText::new(&c.title).size(14.5)).on_hover_text(c.tip);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let bytes: u64 = c.items.iter().map(|i| i.size).sum();
-            ui.label(b(fmt_size(bytes), 14.0).color(if some { size_color() } else { dim() }));
+            let busy = c.in_use_size();
+            ui.label(b(fmt_size(c.size() - busy), 14.0).color(if some { size_color() } else { dim() }));
+            if busy > 0 {
+                ui.label(RichText::new(format!("{} in use, kept", fmt_size(busy))).size(12.5).color(dim()));
+            }
         });
     });
 }
@@ -400,7 +403,8 @@ impl Sweep {
         let (photo_n, photo_total, photo_top) = (pk.photo_n, pk.photo_total, pk.photo_top.clone());
         let unused_label = clean::UNUSED_DAYS[s.unused_idx.min(3)].1;
         // The heading leads with what's safe to clean; the rest is for you to review.
-        let cat_size = |c: &Category| c.items.iter().map(|i| i.size).sum::<u64>();
+        // Temp folders in use aren't safe to clean, so they don't count here.
+        let cat_size = |c: &Category| c.size() - c.in_use_size();
         let safe_total: u64 = self.quick.iter().flatten().filter(|c| crate::recommended(c)).map(cat_size).sum();
         let personal_total: u64 = self.quick.iter().flatten().filter(|c| !crate::recommended(c)).map(cat_size).sum();
         let unused: Vec<usize> = self.apps.iter().flatten().enumerate().filter(|(_, a)| is_unused(a, &s)).map(|(i, _)| i).collect();

@@ -461,6 +461,10 @@ fn select(f: &Found, a: &PlanClean) -> Result<(Vec<Entry>, Vec<Value>), String> 
             refused.push(json!({ "category": slug(&title), "reason": "never cleaned by AI tools: the person can do it in the Claybroom window" }));
             continue;
         };
+        if item.temp == clean::Temp::InUse {
+            refused.push(json!({ "category": slug(&title), "reason": "a temp folder that changed in the last days, so a program may still use it: the person can clean it in the Claybroom window" }));
+            continue;
+        }
         if tier == Tier::Personal && !browser && clean::app_data(&item.path) {
             refused.push(json!({ "category": slug(&title), "reason": "app data or the Photos library: the person can do it in the Claybroom window" }));
             continue;
@@ -642,6 +646,12 @@ mod tests {
         assert_eq!(refused.len(), 2, "{refused:?}");
         // All suggested copies (both ticked here) are refused too.
         assert!(select(&f, &pick(&[], true)).unwrap().0.is_empty());
+        // A temp folder in use, picked by id, is refused; a quiet one can go.
+        let temp = |n: &str, temp| clean::Item { temp, ..item(file(n)) };
+        let mut t = Found::default();
+        t.junk = Some(vec![cat("App caches", vec![temp("busy", clean::Temp::InUse), temp("quiet", clean::Temp::Quiet)])]);
+        let (e, refused) = select(&t, &pick(&["j0.0", "j0.1"], false)).unwrap();
+        assert!(e.len() == 1 && e[0].item.path.ends_with("quiet") && refused.len() == 1, "{refused:?}");
         // One copy is fine, until the other copy is gone.
         let (e, _) = select(&f, &pick(&["d0.0"], false)).unwrap();
         assert_eq!(e.len(), 1);

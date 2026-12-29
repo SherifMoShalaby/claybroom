@@ -658,7 +658,7 @@ impl Sweep {
             self.quick = Some(v);
         }
         if let Some(v) = poll(&mut self.clutter_job) {
-            self.saved.last_clutter_total = v.iter().map(|c| c.size()).sum();
+            self.saved.last_clutter_total = v.iter().map(|c| c.size() - c.in_use_size()).sum();
             self.clutter = Some(v);
         }
         if let Some(v) = poll(&mut self.browsers_job) {

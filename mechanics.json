@@ -65,6 +65,13 @@
       "source": "Claybroom default"
     },
     {
+      "name": "temp folders ticked when unchanged for",
+      "group": "clutter",
+      "value": 7,
+      "unit": "days",
+      "source": "Claybroom default"
+    },
+    {
       "name": "trash deletes empty folders",
       "group": "clutter",
       "value": true,

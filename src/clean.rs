@@ -67,6 +67,9 @@ pub const USER_LOG_EXCLUDES: [&str; 0] = [];
 pub const DRIVE_JUNK_DIRS: [&str; 3] = [".fseventsd", ".Spotlight-V100", ".TemporaryItems"];
 pub const DRIVE_JUNK_FILES: [&str; 2] = [".DS_Store", ".VolumeIcon.icns"];
 pub const DRIVE_JUNK_PREFIX: &str = "._";
+/// A temp entry is left unticked when anything inside it changed in the last this many days: a program
+/// may still be working there (Windows' temp folder holds working files, not only caches).
+pub const TEMP_QUIET_DAYS: u64 = 7;
 /// Statistics "enough space for about…" (bytes per picture, minute of video, song).
 pub const PICTURE_BYTES: f64 = 3.0e6;
 pub const VIDEO_MINUTE_BYTES: f64 = 16.0e6;
@@ -215,6 +218,18 @@ pub struct Item {
     pub db: crate::browser_pro::Db,
     /// Removed together with `path` (an Ollama model's data files that no other model uses).
     pub also: Vec<PathBuf>,
+    pub temp: Temp,
+}
+
+/// Whether an item lies in a temp folder, and if a program may still be using it.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub enum Temp {
+    #[default]
+    No,
+    /// Nothing inside changed for TEMP_QUIET_DAYS: ticked like other junk, checked again before the clean.
+    Quiet,
+    /// Changed since: only the person can tick it, one by one.
+    InUse,
 }
 
 #[derive(Clone)]
@@ -237,6 +252,18 @@ impl Category {
     }
     pub fn selected_count(&self) -> usize {
         self.items.iter().filter(|i| i.selected).count()
+    }
+    /// The part in temp folders that programs may still be using.
+    pub fn in_use_size(&self) -> u64 {
+        self.items.iter().filter(|i| i.temp == Temp::InUse).map(|i| i.size).sum()
+    }
+    /// Tick or untick everything at once. Temp items in use stay out: they're ticked one by one.
+    pub fn tick_all(&mut self, on: bool) {
+        self.items.iter_mut().for_each(|i| i.selected = on && i.temp != Temp::InUse);
+    }
+    /// How many items count as "all" for the category's tick box: temp items in use only once ticked.
+    pub fn tickable(&self) -> usize {
+        self.items.iter().filter(|i| i.selected || i.temp != Temp::InUse).count()
     }
 }
 
@@ -319,6 +346,22 @@ pub fn size_of(p: &Path, excludes: &[PathBuf]) -> u64 {
         .sum()
 }
 
+/// The latest change anywhere inside a file or folder. A folder's own date moves only when its direct
+/// entries do, and copied or unpacked files keep their old dates, so on Windows the creation date counts too.
+pub(crate) fn last_change(p: &Path) -> Option<SystemTime> {
+    let when = |m: fs::Metadata| {
+        let created = if cfg!(windows) { m.created().ok() } else { None };
+        m.modified().ok().max(created)
+    };
+    WalkDir::new(p).follow_root_links(false).into_iter().filter_map(Result::ok).filter_map(|e| e.metadata().ok()).filter_map(when).max()
+}
+
+/// Changed within TEMP_QUIET_DAYS. An unknown date, or one in the future, counts as in use.
+fn in_use(changed: Option<SystemTime>) -> bool {
+    let quiet = std::time::Duration::from_secs(TEMP_QUIET_DAYS * 86_400);
+    !changed.and_then(|t| SystemTime::now().duration_since(t).ok()).is_some_and(|age| age >= quiet)
+}
+
 pub fn fmt_size(b: u64) -> String {
     let b = b as f64;
     match b {
@@ -343,10 +386,16 @@ pub(crate) struct Rule {
     excludes: Vec<&'static str>,
     keep_dir: bool,
     selected: bool,
+    temp: bool,
 }
 
 pub(crate) fn rule(roots: Vec<PathBuf>, excludes: Vec<&'static str>, keep_dir: bool, selected: bool) -> Rule {
-    Rule { roots, excludes, keep_dir, selected }
+    Rule { roots, excludes, keep_dir, selected, temp: false }
+}
+
+/// Temp folders: ticked junk, except what changed in the last TEMP_QUIET_DAYS.
+pub(crate) fn temp_rule(roots: Vec<PathBuf>) -> Rule {
+    Rule { temp: true, ..rule(roots, vec![], true, true) }
 }
 
 pub(crate) fn run_rules(rules: Vec<Rule>, p: &Progress) -> Vec<Item> {
@@ -385,8 +434,13 @@ pub(crate) fn run_rules(rules: Vec<Rule>, p: &Progress) -> Vec<Item> {
                 }
                 let label = c.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 add_found(p, size);
-                let modified = fs::symlink_metadata(&c).and_then(|m| m.modified()).ok();
-                items.push(Item { path: c, label, size, selected: r.selected, keep_dir: r.keep_dir, excludes: ex, modified, ..Default::default() });
+                let modified = if r.temp { last_change(&c) } else { fs::symlink_metadata(&c).and_then(|m| m.modified()).ok() };
+                let temp = match r.temp {
+                    false => Temp::No,
+                    true if in_use(modified) => Temp::InUse,
+                    true => Temp::Quiet,
+                };
+                items.push(Item { path: c, label, size, selected: r.selected && temp != Temp::InUse, keep_dir: r.keep_dir, excludes: ex, modified, temp, ..Default::default() });
             }
         }
     }
@@ -577,9 +631,9 @@ pub fn scan_clutter(s: &Settings, p: &Progress) -> Vec<Category> {
     {
         let mut roots: Vec<PathBuf> = env_path("TEMP").into_iter().collect();
         roots.extend(env_path("LOCALAPPDATA").map(|l| l.join("Temp")));
-        caches.push(rule(roots, vec![], true, true));
+        caches.push(temp_rule(roots));
         if system {
-            caches.push(rule(vec![env_path("SystemRoot").unwrap_or("C:\\Windows".into()).join("Temp")], vec![], true, true));
+            caches.push(temp_rule(vec![env_path("SystemRoot").unwrap_or("C:\\Windows".into()).join("Temp")]));
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -1649,13 +1703,18 @@ pub fn clean_categories_with(cats: &[Category], p: &Progress, o: &crate::browser
     let edited: Vec<PathBuf> = cats.iter().flat_map(|c| &c.items).filter(|i| i.selected && edit(i)).map(|i| i.path.clone()).collect();
     let mut r = CleanReport::default();
     let total: usize = cats.iter().map(|c| c.selected_count()).sum();
-    let mut done = 0;
+    let (mut done, mut woke) = (0, 0);
     for c in cats {
         let (freed, removed) = (r.freed, r.removed);
         for i in c.items.iter().filter(|i| i.selected) {
             done += 1;
             set_frac(p, done as f32 / total.max(1) as f32);
             say(p, format!("Cleaning {}", i.label));
+            // Quiet when scanned, but a program has started using it since.
+            if i.temp == Temp::Quiet && i.path.exists() && in_use(last_change(&i.path)) {
+                woke += 1;
+                continue;
+            }
             let name = i.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             // The journal of a database being edited belongs to it: leave it to SQLite.
             let main = ["-journal", "-wal", "-shm"].iter().find_map(|x| name.strip_suffix(x)).map(|b| i.path.with_file_name(b));
@@ -1697,6 +1756,9 @@ pub fn clean_categories_with(cats: &[Category], p: &Progress, o: &crate::browser
             }
         }
         r.by_cat.push((c.title.clone(), c.browser, r.freed - freed, r.removed - removed));
+    }
+    if woke > 0 {
+        r.notes.push(format!("{woke} temporary item(s) were kept: something changed in them since the scan."));
     }
     say(p, "");
     r
@@ -1844,6 +1906,55 @@ mod tests {
         assert_eq!(r.freed, 17);
         fs::remove_dir_all(&root).unwrap();
         fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[test]
+    fn temp_folders_in_use_are_never_ticked_for_you() {
+        use crate::mechanics::backdate;
+        let root = std::env::temp_dir().join(format!("claybroom-temp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let days = |n: u64| std::time::Duration::from_secs(n * 86_400);
+        for name in ["old", "busy", "deep"] {
+            fs::create_dir_all(root.join(name).join("a/b")).unwrap();
+            fs::write(root.join(name).join("a/b/data"), [1u8; 100]).unwrap();
+            for part in ["a/b/data", "a/b", "a", ""] {
+                backdate(&root.join(name).join(part), days(30));
+            }
+        }
+        backdate(&root.join("busy"), days(1));
+        // Only a file deep inside is new; the folder itself still looks a month old.
+        backdate(&root.join("deep/a/b/data"), days(1));
+        let scan = || Category { title: "App caches".into(), tip: "", items: run_rules(vec![temp_rule(vec![root.clone()])], &Progress::default()), to_trash: false, open: false, browser: false };
+        let ticked = |c: &Category| {
+            let mut v: Vec<String> = c.items.iter().filter(|i| i.selected).map(|i| i.label.clone()).collect();
+            v.sort();
+            v
+        };
+        let mut c = scan();
+        assert_eq!((c.items.len(), ticked(&c)), (3, vec!["old".to_string()]), "all are listed, only the quiet one is ticked");
+        // The presets and the category's own tick box leave them out as well.
+        for how in [0, 1] {
+            crate::screens::apply_preset(std::slice::from_mut(&mut c), how);
+            assert_eq!(ticked(&c), ["old"], "preset {how}");
+        }
+        assert_eq!((c.selected_count(), c.tickable()), (1, 1));
+        assert_eq!((c.size(), c.in_use_size()), (300, 200));
+        // The person can still tick one by hand, and then it's cleaned.
+        c.items.iter_mut().find(|i| i.label == "busy").unwrap().selected = true;
+        assert_eq!((c.selected_count(), c.tickable()), (2, 2));
+        // Quiet when scanned, used since: kept, and the person is told.
+        fs::write(root.join("old/a/b/new"), [2u8; 10]).unwrap();
+        let r = clean_categories_with(&[c], &Progress::default(), &Default::default());
+        assert!(root.join("old/a/b/data").exists() && root.join("deep/a/b/data").exists());
+        assert!(!root.join("busy/a").exists());
+        assert!(r.notes.iter().any(|n| n.starts_with("1 temporary item(s) were kept")), "{:?}", r.notes);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_unknown_or_future_date_counts_as_in_use() {
+        assert!(in_use(None));
+        assert!(in_use(Some(SystemTime::now() + std::time::Duration::from_secs(3600))));
     }
 
     #[test]

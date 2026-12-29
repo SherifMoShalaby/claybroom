@@ -340,6 +340,9 @@ impl Server {
                             "items": c.items.len(), "size": clean::fmt_size(c.size()),
                             "recommended_items": c.selected_count(), "recommended": clean::fmt_size(c.selected_size()), "top": top,
                         });
+                        if c.in_use_size() > 0 {
+                            cat["in_use"] = json!(clean::fmt_size(c.in_use_size()));
+                        }
                         if !c.tip.is_empty() {
                             cat["about"] = json!(c.tip);
                         }
@@ -381,7 +384,7 @@ impl Server {
         })
     }
 
-    #[tool(description = "Items in one junk category of a finished scan, biggest first, paged. `recommended` items are the ones Claybroom would tick for you.", annotations(read_only_hint = true, open_world_hint = false))]
+    #[tool(description = "Items in one junk category of a finished scan, biggest first, paged. `recommended` items are the ones Claybroom would tick for you; `in_use` marks a temp folder that changed in the last days, which only the person can clean, in the Claybroom window.", annotations(read_only_hint = true, open_world_hint = false))]
     fn list_items(&self, Parameters(a): Parameters<ListItems>) -> Out {
         self.with(&a.scan_id, |f| {
             let Some(cats) = &f.junk else { return Err("This scan has no junk results: start one with scope junk or all.".to_string()) };
@@ -620,6 +623,9 @@ impl Server {
         }
         if i.procs.iter().any(|n| running.iter().any(|r| r == n)) {
             v["app_open"] = json!(true);
+        }
+        if i.temp == clean::Temp::InUse {
+            v["in_use"] = json!(true);
         }
         v
     }
